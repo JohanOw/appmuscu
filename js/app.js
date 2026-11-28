@@ -6,7 +6,7 @@ import { DEFAULT_EXERCISES, DEFAULT_WORKOUTS, DEFAULT_REST_SEC, NEW_DEFAULTS_V23
 import { epley, countSets, bestOf, detectPR, previousSetsFor, lastTime, sessionStats, exerciseSeries, nextWorkout, parseNum, formatDuration, fmtKg, round1, suggestNext, trainedDays, warmupWeight, supersetGroup, supersetLabels, removeItemAt, moveItem, weekStreak, weekStart, setPairIds, isPair, loadFactor } from './stats.js';
 import { sprite, mascotPop, motivationPop, showSplash, showFinale, sessionKind, FLAME } from './mascot.js';
 import { DEFAULT_CUES } from './cues.js';
-import { RestTimer, unlockAudio, beepEnd, beepRecord, beepExercise, beepFinish, REST_SOUNDS, setSoundPrefs, previewRest, keepScreenOn, wakeLockSupported, screenLocked, lastWakeError, fmtClock } from './timer.js';
+import { RestTimer, unlockAudio, beepEnd, beepRecord, beepExercise, beepFinish, REST_SOUNDS, setSoundPrefs, previewRest, audioState, keepScreenOn, wakeLockSupported, screenLocked, lastWakeError, fmtClock } from './timer.js';
 import { buildBackupFile, shareOrDownload, readBackup, restoreBackup } from './backup.js';
 import * as sync from './sync.js';
 import { lineChart } from './charts.js';
@@ -161,9 +161,7 @@ function splashLine() {
   if (days >= 3) return `${days} jours sans séance… On s'y remet ?`;
   return WELCOME[Math.floor(Math.random() * WELCOME.length)];
 }
-/** Schémas de séries proposés : valeur = reps par série, séparées par des tirets. */
-const SCHEMES = [['', 'Libre (reps de la dernière fois)'], ['12-10-8-6', 'Pyramide 12-10-8-6'], ['6-6-8-10', 'Pyramide inversée 6-6-8-10'],
-  ['6-6-12-12', '2 × 6 lourd + 2 × 12'], ['10-10-10', '3 × 10'], ['12-12-12', '3 × 12'], ['8-8-8-8', '4 × 8'], ['15-12-10', '15-12-10']];
+/** Schéma de séries (sélecteur retiré le 28/11 à la demande de Johan, code gardé pour buildItem). */
 const schemeReps = (v) => { const a = String(v || '').split('-').map(Number).filter((x) => Number.isInteger(x) && x > 0); return a.length ? a : null; };
 const WELCOME = ['Prêt pour ta prochaine séance ?', 'On remet ça ?', "Le banc t'attend.", 'Une séance de plus vers ton objectif.',
   "Aujourd'hui, l'exécution avant la charge.", 'Petite séance ou grosse séance, elle compte.', 'Prêt à faire mieux que la dernière fois ?'];
@@ -465,7 +463,7 @@ async function startSession(workoutId, mood) {
   unlockAudio();
   state.active = {
     id: uid(), workoutId: w.id, workoutName: w.name, start: Date.now(), end: null, restSec: state.restSec, timer: null,
-    items: w.items.map((it, k) => buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1, it.scheme)),
+    items: w.items.map((it, k) => buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1)),
   };
   if (mood) state.active.mood = mood;
   state.ui.exIndex = 0;
@@ -1402,7 +1400,7 @@ function viewWorkoutEdit(id) {
         <div class="stepper"><button class="btn icon" data-act="sm" data-k="${k}">−</button><span>${it.sets}<small> séries</small></span><button class="btn icon" data-act="sp" data-k="${k}">+</button></div>
         <div class="col"><button class="btn icon sm" data-act="up" data-k="${k}" ${k === 0 ? 'disabled' : ''} aria-label="Monter">↑</button><button class="btn icon sm" data-act="down" data-k="${k}" ${k === w.items.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button></div>
         <button class="btn icon danger-text" data-act="rm" data-k="${k}" aria-label="Retirer">✕</button></li>
-        <li class="scheme-row"><label class="small muted">Schéma</label><select class="field sm" data-change="scheme" data-k="${k}" aria-label="Schéma de séries">${SCHEMES.map(([v, l]) => `<option value="${v}" ${(it.scheme || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></li>${k < w.items.length - 1
+        ${k < w.items.length - 1
         ? `<li class="sslink"><button class="btn sm ${it.ss ? 'on' : 'ghost'}" data-act="ss" data-k="${k}">${it.ss ? '⛓ En superset avec le suivant' : 'Lier au suivant (superset)'}</button></li>` : ''}`;
     }).join('') || '<li class="muted">Aucun exercice pour l\'instant.</li>'}</ul>
     <p class="muted small">Superset : les exercices liés s'enchaînent sans repos, le repos vient après le dernier du groupe.</p>
@@ -1410,7 +1408,6 @@ function viewWorkoutEdit(id) {
     ${dangerBtn('delw', 'Supprimer cette séance')}`, {
     name: async (el) => { w.name = el.value.trim() || w.name; await save(); toast('Nom enregistré'); },
     sm: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.max(1, it.sets - 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
-    scheme: async (el) => { const it = w.items[+el.dataset.k]; if (el.value) { it.scheme = el.value; it.sets = schemeReps(el.value).length; } else delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     sp: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.min(10, it.sets + 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     up: async (el) => { const k = +el.dataset.k; [w.items[k - 1], w.items[k]] = [w.items[k], w.items[k - 1]]; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     down: async (el) => { const k = +el.dataset.k; [w.items[k + 1], w.items[k]] = [w.items[k], w.items[k + 1]]; await save(); keepScroll(() => viewWorkoutEdit(id)); },
@@ -1864,6 +1861,7 @@ async function viewSettings() {
     <h3 class="sec">Sons</h3>
     <section class="card">
       <div class="row"><span class="grow">Fin du repos</span><select class="field" data-change="restsound" aria-label="Son de fin du repos">${Object.entries(REST_SOUNDS).map(([k, v]) => `<option value="${k}" ${k === state.sound.rest ? 'selected' : ''}>${v.name}</option>`).join('')}</select><button class="btn sm" data-act="listen" aria-label="Écouter le son de fin du repos">▶ Écouter</button></div>
+      <p class="muted small">Son : ${audioState()}. Pas de son ? Vérifie le bouton silencieux de l’iPhone et le volume.</p>
       <label class="row"><span class="grow">Sons de réussite</span><input type="checkbox" class="switch" data-change="fx" ${state.sound.fx ? 'checked' : ''}></label>
       <p class="muted small">Exercice terminé, record et fin de séance. Coupés si l'iPhone est en mode silencieux.</p>
     </section>

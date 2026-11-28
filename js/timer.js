@@ -11,6 +11,9 @@ export function unlockAudio() {
   } catch { /* non supporté */ }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
+  // iOS : après un appel, une autre appli audio ou une mise en veille, le contexte peut rester « interrupted » ou « closed ».
+  // On en recrée un neuf pendant le geste plutôt que d'attendre une reprise qui ne vient pas.
+  if (ctx && (ctx.state === 'closed' || ctx.state === 'interrupted')) { ctx.close?.().catch(() => {}); ctx = null; }
   if (!ctx) ctx = new AC();
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
   // Petit son muet pour "débloquer" la sortie audio sur iOS.
@@ -18,6 +21,12 @@ export function unlockAudio() {
   const src = ctx.createBufferSource();
   src.buffer = b; src.connect(ctx.destination); src.start(0);
 }
+
+// Chaque appui sur l'écran garde le son prêt (pas seulement les boutons de séance).
+if (typeof document !== 'undefined') ['pointerdown', 'touchend'].forEach((t) => document.addEventListener(t, () => { if (!ctx || ctx.state !== 'running') unlockAudio(); }, { capture: true, passive: true }));
+
+/** État du son pour les Réglages. */
+export const audioState = () => (!ctx ? 'pas encore activé (touche l’écran)' : ctx.state === 'running' ? 'prêt' : `bloqué (${ctx.state})`);
 
 function tone(freq, start, dur, vol = 0.35, type = 'sine') {
   const o = ctx.createOscillator();
