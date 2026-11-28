@@ -1,6 +1,6 @@
 // Service worker : met l'appli en cache pour qu'elle marche sans réseau.
 // IMPORTANT : incrémenter VERSION à chaque mise en ligne, sinon l'iPhone garde l'ancienne version.
-const VERSION = 'appmuscu-v2.3.1';
+const VERSION = 'appmuscu-v2.4.0';
 const FILES = [
   './',
   './index.html',
@@ -27,6 +27,15 @@ const FILES = [
   './img/mascotte/ex/Incline_Dumbbell_Press.webp',
   './img/mascotte/ex/Barbell_Bench_Press_-_Medium_Grip.webp',
   './img/mascotte/ex/Belt_Squat.webp',
+  // v2.4 : vignettes tirées des vidéos (les vidéos elles-mêmes ne sont pas mises en cache : lecture par plages sur iOS)
+  './img/mascotte/ex/Seated_Cable_Rows.webp',
+  './img/mascotte/ex/Leg_Press.webp',
+  './img/mascotte/ex/Barbell_Shrug.webp',
+  './img/mascotte/ex/Preacher_Curl.webp',
+  './img/mascotte/ex/Low_Cable_Triceps_Extension.webp',
+  './img/mascotte/ex/Barbell_Incline_Bench_Press_-_Medium_Grip.webp',
+  './img/mascotte/ex/Reverse_Machine_Flyes.webp',
+  './img/mascotte/ex/Hyperextensions_Back_Extensions.webp',
   './img/mascotte/ex/Concentration_Curls.webp',
   './img/mascotte/ex/Leg_Extensions.webp',
   './img/mascotte/ex/Machine_Crunch.webp',

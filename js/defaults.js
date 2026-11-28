@@ -32,9 +32,18 @@ export const DEFAULT_EXERCISES = [
   // v2.3 : ajoutés aussi au démarrage chez un utilisateur existant (voir NEW_DEFAULTS_V23).
   A('Belt_Squat', 'Belt squat', 'Quadriceps, Fessiers'),
   A('Machine_Crunch', 'Crunch à la machine', 'Abdominaux'),
+  // v2.4 : exercices filmés par Johan, absents jusqu'ici (identifiants du catalogue free-exercise-db).
+  E('Barbell_Incline_Bench_Press_-_Medium_Grip', 'Développé incliné barre', 'Pectoraux'),
+  E('Reverse_Machine_Flyes', 'Pec-deck inversé', 'Épaules arrière'),
+  E('Barbell_Shrug', 'Shrug à la barre', 'Trapèzes'),
+  E('Preacher_Curl', 'Curl au pupitre', 'Biceps'),
+  E('Low_Cable_Triceps_Extension', 'Extension triceps poulie basse', 'Triceps'),
+  E('Hyperextensions_Back_Extensions', 'Extension lombaire sur banc', 'Lombaires'),
 ];
 
 export const NEW_DEFAULTS_V23 = ['Belt_Squat', 'Machine_Crunch'];
+export const NEW_DEFAULTS_V24 = ['Barbell_Incline_Bench_Press_-_Medium_Grip', 'Reverse_Machine_Flyes', 'Barbell_Shrug', 'Preacher_Curl',
+  'Low_Cable_Triceps_Extension', 'Hyperextensions_Back_Extensions'];
 
 const item = (exerciseId, sets = 3) => ({ exerciseId, sets });
 

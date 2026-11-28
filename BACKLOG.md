@@ -6,14 +6,30 @@ Quand c'est fait, déplace la ligne dans « Fait » avec la version.
 ## 🐞 Bugs
 - [ ] (15/11, en observation) Données effacées après quelques jours. Icône réinstallée depuis Safari normal le 15/11 et synchro GitHub active : vérifier dans quelques jours. Si ça recommence : « Restaurer depuis GitHub » et le signaler.
 
-## ⚡ Rapides (prochaine version)
-- [ ] Chrono de repos plus gros, et « Fin de séance » masqué pendant le chrono.
-- [ ] Pendant le dernier repos d'un exercice : bouton pour passer directement à l'exercice suivant.
-- [ ] Modifier la consigne d'un exercice pendant la séance.
-- [ ] Grand bouton rouge « Supprimer la séance » (le bouton actuel est trop petit).
-- [ ] Message d'accueil : « Prêt pour ta prochaine séance ? » ou plusieurs phrases tirées au hasard.
-- [ ] Ajouter / retirer des exercices pendant la séance (vérifier ce qui existe déjà : « Remplacer », retrait au récap).
-- [ ] Consignes encore en anglais « (EN, à reformuler) » : traduire en français (3 dans les données : Concentration Curls, Seated Leg Curl, Thigh Abductor ; le catalogue de 873 exercices est en anglais).
+## 🚀 Prochaine version (cadrée avec Johan le 28/11, v2.4.0 en partie codée en local)
+Sources : carnet de bugs GitHub (`appmuscu-data`, 5 demandes ouvertes) et vidéos d'Essan NFC (synthèse privée dans `bank/conseils-videos-essan.md`, transcripts dans `bank/transcripts/`). L'appli reste en français. Conseils reformulés, jamais copiés.
+
+### Carnet de bugs
+- [ ] Mode vidéo / picture-in-picture : abandonné, ne rien faire.
+
+### Unilatéral (25/11)
+- [ ] Choisir le mode pour chaque séance (ex. élévations latérales tantôt à la machine, tantôt un bras). Recommandé : un bouton bilatéral / unilatéral dans la séance, mémorisé par exercice. Écarté : dupliquer chaque exercice (historique et courbes coupés en deux). À valider par Johan.
+
+### Conseils pendant la séance
+- [ ] Tempo par exercice (28/11), d'après les vidéos : descente contrôlée, pic de contraction en haut, pas de verrouillage, etc. Pas de tempo chiffré chez le coach sauf la rép lente 3 s / 3 s. Affichage : dans la consigne de l'exercice (emplacement à valider).
+- [ ] Respiration (28/11) : inspirer à la descente, souffler à l'effort. Le coach en parle peu : ventre décollé du banc pour respirer (pec-deck inversé, H machine), coudes écartés (hack squat).
+- [ ] Consignes d'exécution par exercice (28 exercices dans la synthèse) : dos collé, ne pas monter au-dessus des épaules, poser la charge quand l'exécution se dégrade, etc.
+
+### Vidéos 3D d'exercices
+- [ ] Remplacer l'image par une boucle vidéo muette (lecture auto, en boucle, `playsinline`), appui = plein écran. Image actuelle gardée si pas de vidéo. Prototype local fait le 28/11 sur Butterfly (`img/videos/Butterfly.mp4`, champ `video` dans `js/exart.js`) : lecture vérifiée dans le navigateur de test ; plein écran à vérifier sur l'iPhone. Coupe 0-15 gardée (choix de Johan).
+- [ ] Vidéos et conseils, suite (28/11) : Johan filme les exercices restants (les 3 correspondances supposées, triceps corde, triceps barre et rear delt, ont été confirmées le 28/11). Les consignes longues (4 lignes) sont coupées dans la fiche exercice : à revoir. Vidéos non mises en cache hors ligne (lecture par plages sur iOS) : à tester sur l'iPhone.
+- [ ] Hors ligne : ajouter les vidéos au cache du service worker (`sw.js`) ou les mettre en cache à la première lecture, et augmenter `VERSION`. Surveiller le poids total (environ 0,5 Mo par vidéo).
+- [ ] Maintien 1 à 2 s en haut : pas trouvé dans les sous-titres (seule la rép lente 3 s / 3 s est chiffrée). Johan indique les exercices concernés, ajout dans leurs consignes.
+- [ ] Préparation (ffmpeg) : Johan nomme chaque fichier avec le segment à garder, ex. `butterfly 9-13.mp4` = de 9 s à 13 s. Recadrage portrait 3:4, 540 × 720, H.264, sans son, `faststart`. Test du 28/11 : 4 s = 116 Ko (`bank/videos-test/`).
+- [ ] Droits : vidéos d'une appli tierce (« YOU CAN » visible en fin de vidéo). Accord écrit nécessaire, en précisant que l'appli est publique. Ne jamais garder logo ni écrans de l'appli d'origine.
+
+### Écarté le 28/11
+- Programmes complets des livres, cycle 4 jours / 1 repos, bouton « Voir la vidéo », traduction de l'appli.
 
 ## 🎨 Design (proposer des pistes en maquette avant de coder)
 - [ ] Boutons secondaires plus jolis : Retour, « Supprimer cet exercice », Progrès, « Supprimer l'historique de cet exercice », etc.
@@ -21,10 +37,6 @@ Quand c'est fait, déplace la ligne dans « Fait » avec la version.
 - [ ] Remplacer « X semaines d'affilée » par quelque chose de plus motivant.
 
 ## 🧱 Plus lourds (à cadrer avec Johan avant de coder)
-- [ ] Mode unilatéral : poids côté gauche / côté droit selon l'exercice.
-- [ ] Mode ressenti de séance : fatigue, mauvaise nuit, etc.
-- [ ] Mode vidéo : espace réservé pour le picture-in-picture, activable dans les Réglages.
-- [ ] Renommer l'appli en YeahBuddy et refaire le logo / l'icône.
 - [ ] Photos de mes exercices (Johan les prépare dans `bank/exo/`), GIF plus tard.
 
 ## 🔧 Technique (relevé en revue, à traiter si gênant sur l'iPhone)
@@ -36,7 +48,10 @@ Quand c'est fait, déplace la ligne dans « Fait » avec la version.
 - [ ] Recalcul complet des stats à chaque affichage (négligeable pour l'instant).
 
 ## ✅ Fait
-- v2.3.1 (16/11, non publiée) : correctifs du carnet. Historiques séparés gauche / droite / bilatéral (110 kg en bilatéral ne propose plus rien en unilatéral) ; écran unilatéral avec l'en-tête et le menu déroulant habituels, repos sous l'image ; note et ressenti par série en unilatéral ; échauffement en unilatéral (une ligne commune aux deux côtés) ; bonhomme non coupé et ressenti remonté sous le chrono, boutons plus grands ; « À bloc » à la dernière séance = charge légèrement baissée (un cran, mêmes reps) ; ordre des exercices modifiable en séance (↑ ↓ dans le menu, séance type inchangée). Info et suggestion « Gauche aujourd'hui » remontées dans la carte « La dernière fois » ; barre de défilement masquée et page figée pendant le repos ; sons synthétisés (exercice terminé, record, fin de séance, activables dans Réglages) et 4 sons de fin de repos au choix avec « Écouter ». Tests 39/39, navigateur vérifié en mode mobile.
+- v2.4.0 (28/11, codée en local, ni commit ni mise en ligne) : « + Drop set » sur une série validée, au choix drop set (−20 %) ou 1 rép lente + échec (−30 %, consigne 3 s / 3 s affichée) ; boutons « À l'échec » et « + Demi-reps » dans le crayon d'une série ; schéma de séries par exercice dans l'éditeur de séance (pyramide 12-10-8-6, 6-6-8-10, 2 × 6 + 2 × 12, 3 × 10, etc.), objectif affiché « obj. 12 » à la place de « reps » (chaque exercice d'un superset garde son objectif, d'où « 10 + 12 ») ; 6 phrases de repos « reste dans ta bulle » et 5 conseils du coach ; 7 phrases d'accueil au hasard ; grand bouton rouge « Supprimer la séance ». Les 11 entrées v2.3 du carnet étaient déjà dans `FIXED_BUGS` ; ajout des 2 entrées v2.4. Tests 49/49 ; navigateur vérifié en mode mobile (drop set, rép lente, échec, demi-reps, schéma dans l'éditeur, phrase de repos). Non vérifié : objectif « obj. N » dans une nouvelle séance réelle, écrans unilatéral et superset (drop set et échec seulement dans l'écran normal).
+- v2.4.0, vidéos (28/11, local) : 15 vidéos de Johan coupées et réencodées en 540 × 720 sans son (`img/videos/`, 280 à 760 Ko) et affichées à la place du personnage ; 6 exercices filmés ajoutés par défaut avec les identifiants du catalogue (Développé incliné barre, Pec-deck inversé, Shrug à la barre, Curl au pupitre, Extension triceps poulie basse, Extension lombaire sur banc), une fois, drapeau `defaults-v24` ; vignettes tirées des vidéos ; 20 consignes du coach du tableau xlsx en consignes par défaut (une consigne modifiée dans l'appli reste prioritaire). Tests 49/49 ; navigateur : vidéo et consigne vérifiées sur Curl au pupitre et Rowing assis poulie, aucune erreur console.
+- v2.3.1 (16/11, en ligne, à confirmer sur l'iPhone) : correctifs du carnet. Historiques séparés gauche / droite / bilatéral (110 kg en bilatéral ne propose plus rien en unilatéral) ; écran unilatéral avec l'en-tête et le menu déroulant habituels, repos sous l'image ; note et ressenti par série en unilatéral ; échauffement en unilatéral (une ligne commune aux deux côtés) ; bonhomme non coupé et ressenti remonté sous le chrono, boutons plus grands ; « À bloc » à la dernière séance = charge légèrement baissée (un cran, mêmes reps) ; ordre des exercices modifiable en séance (↑ ↓ dans le menu, séance type inchangée). Info et suggestion « Gauche aujourd'hui » remontées dans la carte « La dernière fois » ; barre de défilement masquée et page figée pendant le repos ; sons synthétisés (exercice terminé, record, fin de séance, activables dans Réglages) et 4 sons de fin de repos au choix avec « Écouter ». Tests 39/39, navigateur vérifié en mode mobile.
+- v2.3.0 (confirmé par Johan le 28/11) : chrono de repos plus gros, passer à l'exercice suivant pendant le dernier repos, consigne modifiable en séance, ajout / retrait d'exercices en séance, consignes traduites, mode unilatéral, mode ressenti, renommage YeahBuddy et logo.
 - v2.2.0 (15/11) : synchro GitHub privée (connexion, envoi auto à la sortie de l'appli et en fin de séance, restauration), sauvegarde sans images (18 Ko au lieu de plusieurs Mo), nom de fichier fixe. Confirmé sur l'iPhone le 15/11.
 - (15/11) « Undo typing » : réglage iOS « Secouer pour annuler », désactivé par Johan.
 - v2.1.1 : maintien de l'écran redemandé au toucher, état affiché dans Réglages. Confirmé sur l'iPhone (iOS 26.6.2) le 15/11.

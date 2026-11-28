@@ -390,6 +390,19 @@ export const REST_TIPS = [
   'Sur la dernière série, tu peux viser 1 ou 2 reps de réserve, pas l\'échec à chaque fois.',
   'Serre la sangle abdominale avant de lancer la première rep.',
   'Si la charge te semble trop facile, monte la prochaine fois : c\'est la progression qui compte.',
+  // Garder son calme (demande de Johan, 28/11) : ton apaisant, un peu complice, jamais arrogant.
+  'Ils ne sont pas toi. Reste dans ta bulle.',
+  'Pas besoin de regarder les autres : ta seule référence, c\'est toi la semaine dernière.',
+  'Quelqu\'un te prend ta machine ? Respire, ça ne change rien à ta séance.',
+  'Tu n\'as rien à prouver à la salle. Juste à ta prochaine série.',
+  'Garde ton énergie pour la barre, pas pour l\'agacement.',
+  'Ta séance, ton rythme. Le reste, c\'est du bruit.',
+  // Conseils généraux du coach (vidéos Essan NFC, reformulés).
+  'L\'exécution avant la charge : un mouvement propre construit plus qu\'un kilo de plus.',
+  'Si ta première série est passée facilement, ajoute un peu de charge à la suivante.',
+  'Une ou deux séries d\'échauffement suffisent : garde ton énergie pour les vraies.',
+  'Repos de 1 min 30 à 2 min. Si tu as besoin de plus, 30 secondes de rab, pas davantage.',
+  'Pose le téléphone pendant le repos : reste concentré sur ta prochaine série.',
 ];
 
 /** Conseil du repos en cours : stable pendant un repos (même clé), différent au repos suivant. */

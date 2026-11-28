@@ -52,8 +52,9 @@ h3 { font-size: 16px; margin-bottom: 8px; }
 .back { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; background: var(--card); border: 1px solid rgba(45, 226, 230, .35); color: var(--accent2); box-shadow: 0 0 12px rgba(45, 226, 230, .18); flex: none; }
 .back:active { transform: scale(.94); }
 .back svg { margin-left: -2px; }
-.btn.danger-big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 18px; border-radius: 26px; background: rgba(255, 91, 110, .12); border: 1.5px solid var(--bad); color: var(--bad); font-weight: 800; font-size: 16px; }
-.btn.danger-big:active { background: rgba(255, 91, 110, .25); }
+.btn.danger-big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 60px; margin-top: 22px; border-radius: 28px; background: var(--bad); border: 0; color: #fff; font-weight: 800; font-size: 17px; box-shadow: 0 6px 18px rgba(255, 91, 110, .35); }
+.btn.danger-big svg { stroke: #fff; }
+.btn.danger-big:active { filter: brightness(.88); transform: scale(.98); }
 .gear {
   width: 44px; height: 44px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .06);
   color: var(--text); display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -681,3 +682,23 @@ html { scrollbar-width: none; }
 html::-webkit-scrollbar { display: none; }
 html:has(#timer.show:not(.mini)), body:has(#timer.show:not(.mini)) { overflow: hidden; }
 
+
+/* Boucle vidéo 3D (test) : remplace le personnage, fond sombre de la vidéo. */
+.exv.art.vid { background: #2b3138; align-items: stretch; }
+.exv.art.vid::after { display: none; }
+.exv-vid { height: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; margin: 0 auto; cursor: zoom-in; }
+.exv.art.vid.has-cue .exv-vid { margin: 0; }
+
+/* v2.4 : drop set, 1 rép lente, échec */
+.set-wrap.drop { margin-left: 6px; border-left: 2px dashed var(--accent); padding-left: 4px; }
+.set-wrap.drop .set .n { font-size: 20px; color: var(--accent); }
+.set-wrap.drop input { font-size: 19px; }
+.drop-btn { white-space: nowrap; margin-right: 6px; border: 1px dashed var(--accent); color: #ff8fbf; min-height: 36px; }
+.drop-hint { color: #ffd479; padding: 2px 4px 4px; }
+.fail-btn { margin: 6px 0; min-height: 36px; }
+.fail-btn.on { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 800; }
+
+/* v2.4 : schéma de séries dans l'éditeur, demi-reps */
+.scheme-row { display: flex; align-items: center; gap: 8px; padding: 0 0 10px 12px; border-top: 0 !important; }
+.scheme-row select { flex: 1; min-height: 36px; font-size: 14px; }
+.fail-btn.on.half { background: #ffb347; border-color: #ffb347; color: #1b1f3a; }

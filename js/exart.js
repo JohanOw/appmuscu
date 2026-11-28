@@ -5,25 +5,35 @@
 //         2 = salle à baie vitrée (haltères, tapis), pour poids libres et poids du corps.
 // glow (facultatif, images fixes seulement) : zones de lueur rouge [x %, y %, rayon %].
 // src (facultatif) : réutilise le fichier d'un autre exercice (même machine).
+// video (facultatif) : boucle MP4 muette (3:4) affichée à la place du personnage, appui = plein écran.
 // fit (facultatif, 1 par défaut) : échelle de l'image dans la salle, pour que la tête du personnage
 //   ait à peu près la même taille partout (les plans serrés sont réduits, jamais d'agrandissement).
 export const EX_ART = {
   Incline_Dumbbell_Press: { decor: 2, fit: 0.7 },
   Barbell_Hip_Thrust: { decor: 2, fit: 0.7 },
   Leverage_Chest_Press: { decor: 1, fit: 0.7 },
-  Butterfly: { decor: 1, fit: 0.75 },
+  Butterfly: { decor: 1, fit: 0.75, video: 'img/videos/Butterfly.mp4' },
   // v2.3 (bank/mascotte/exercices/CORRESPONDANCE.md)
-  Leg_Extensions: { decor: 1, fit: 0.75 },
+  Leg_Extensions: { decor: 1, fit: 0.75, video: 'img/videos/Leg_Extensions.mp4' },
   Thigh_Abductor: { decor: 1, fit: 0.73 },
-  Standing_Calf_Raises: { decor: 1 },
-  'Wide-Grip_Lat_Pulldown': { decor: 1 },
+  Standing_Calf_Raises: { decor: 1, video: 'img/videos/Standing_Calf_Raises.mp4' },
+  'Wide-Grip_Lat_Pulldown': { decor: 1, video: 'img/videos/Wide-Grip_Lat_Pulldown.mp4' },
   Side_Lateral_Raise: { decor: 1 },
-  Triceps_Pushdown: { decor: 1 },
-  Concentration_Curls: { decor: 2, fit: 0.7 },
+  Triceps_Pushdown: { decor: 1, video: 'img/videos/Triceps_Pushdown.mp4' },
+  Concentration_Curls: { decor: 2, fit: 0.7, video: 'img/videos/Concentration_Curls.mp4' },
   Pullups: { decor: 2 },
   'Barbell_Bench_Press_-_Medium_Grip': { decor: 2, fit: 0.9 },
   Belt_Squat: { decor: 1 },
   Machine_Crunch: { decor: 1 },
+  // v2.4 : vidéos filmées par Johan (assets/), vignette = image tirée de la vidéo
+  Seated_Cable_Rows: { decor: 1, video: 'img/videos/Seated_Cable_Rows.mp4' },
+  Leg_Press: { decor: 1, video: 'img/videos/Leg_Press.mp4' },
+  Barbell_Shrug: { decor: 1, video: 'img/videos/Barbell_Shrug.mp4' },
+  Preacher_Curl: { decor: 1, video: 'img/videos/Preacher_Curl.mp4' },
+  Low_Cable_Triceps_Extension: { decor: 1, video: 'img/videos/Low_Cable_Triceps_Extension.mp4' },
+  'Barbell_Incline_Bench_Press_-_Medium_Grip': { decor: 1, video: 'img/videos/Barbell_Incline_Bench_Press_-_Medium_Grip.mp4' },
+  Reverse_Machine_Flyes: { decor: 1, video: 'img/videos/Reverse_Machine_Flyes.mp4' },
+  Hyperextensions_Back_Extensions: { decor: 1, video: 'img/videos/Hyperextensions_Back_Extensions.mp4' },
   // Exercices perso de Johan (identifiants de son téléphone)
   custom_mw6hkglnchdog: { decor: 1 }, // Pendulum Squat
   custom_mw6hm706zjuhl: { decor: 2, fit: 0.7, src: 'Barbell_Hip_Thrust' }, // Hip thrust
@@ -31,7 +41,7 @@ export const EX_ART = {
   custom_mwc3obllxirnj: { decor: 1, fit: 0.7 }, // Développé militaire convergent
   custom_mwc3oro6mhl0o: { decor: 1, src: 'Wide-Grip_Lat_Pulldown' }, // Tirage haut convergent
   custom_mwc3p45el78ed: { decor: 1, fit: 0.85 }, // Rowing convergent
-  custom_mwc3pgerg6alc: { decor: 1 }, // Triceps poulie haute
+  custom_mwc3pgerg6alc: { decor: 1, video: 'img/videos/custom_mwc3pgerg6alc.mp4' }, // Triceps poulie haute (vidéo à la corde)
   custom_mwc3r8k4gkz8e: { decor: 1 }, // Abdos machine allongé
 };
 
@@ -48,6 +58,12 @@ const BY_NAME = {
   'abdos machine allonge': 'custom_mwc3r8k4gkz8e',
   'belt squat': 'Belt_Squat',
   'crunch a la machine': 'Machine_Crunch',
+  'shrug a la barre': 'Barbell_Shrug',
+  'curl au pupitre': 'Preacher_Curl',
+  'extension triceps poulie basse': 'Low_Cable_Triceps_Extension',
+  'developpe incline barre': 'Barbell_Incline_Bench_Press_-_Medium_Grip',
+  'pec-deck inverse': 'Reverse_Machine_Flyes',
+  'extension lombaire sur banc': 'Hyperextensions_Back_Extensions',
 };
 
 /** Clé EX_ART d'un exercice : son identifiant, sinon son nom exact, sinon null. */
@@ -59,6 +75,8 @@ export function artKey(ex) {
 
 export const artSrc = (key) => `img/mascotte/ex/${EX_ART[key]?.src || key}.webp`;
 export const fitOf = (key) => Math.min(1, Math.max(0.5, Number(EX_ART[key]?.fit) || 1));
+/** Boucle vidéo muette (facultative) : remplace le personnage animé. */
+export const videoOf = (key) => EX_ART[key]?.video || null;
 export const decorOf = (key) => (EX_ART[key]?.decor === 2 ? 2 : 1);
 
 /** Lueur rouge sur l'image : masquée par la silhouette pour ne colorer que le corps. */

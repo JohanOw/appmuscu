@@ -202,11 +202,16 @@ test('migration Hip thrust : doublon retiré si la séance type a déjà le Hip 
 });
 
 test('nouveaux exercices par défaut : pas de doublon par identifiant ni par nom', async () => {
-  const { DEFAULT_EXERCISES, NEW_DEFAULTS_V23 } = await import('../js/defaults.js');
+  const { DEFAULT_EXERCISES, NEW_DEFAULTS_V23, NEW_DEFAULTS_V24 } = await import('../js/defaults.js');
   const { missingDefaults } = await import('../js/migrate.js');
-  assert.deepEqual(missingDefaults([], DEFAULT_EXERCISES, NEW_DEFAULTS_V23).map((e) => e.id), ['Belt_Squat', 'Machine_Crunch']);
-  assert.deepEqual(missingDefaults([{ id: 'custom_x', name: 'Belt Squat' }], DEFAULT_EXERCISES, NEW_DEFAULTS_V23).map((e) => e.id), ['Machine_Crunch']);
-  assert.deepEqual(missingDefaults([{ id: 'Machine_Crunch', name: 'Autre' }, { id: 'y', name: 'crunch a la machine' }, { id: 'Belt_Squat' }], DEFAULT_EXERCISES, NEW_DEFAULTS_V23), []);
+  // v2.4 : les 6 exercices filmés existent bien dans les exercices par défaut.
+  assert.equal(missingDefaults([], DEFAULT_EXERCISES, NEW_DEFAULTS_V24).length, 6);
+  const V23 = ['Belt_Squat', 'Machine_Crunch'];
+  assert.deepEqual(missingDefaults([], DEFAULT_EXERCISES, V23).map((e) => e.id), ['Belt_Squat', 'Machine_Crunch']);
+  assert.deepEqual(missingDefaults([{ id: 'custom_x', name: 'Belt Squat' }], DEFAULT_EXERCISES, V23).map((e) => e.id), ['Machine_Crunch']);
+  assert.deepEqual(missingDefaults([{ id: 'Machine_Crunch', name: 'Autre' }, { id: 'y', name: 'crunch a la machine' }, { id: 'Belt_Squat' }], DEFAULT_EXERCISES, V23), []);
+  // Un exercice perso déjà créé sous le même nom n'est pas ajouté en double.
+  assert.ok(!missingDefaults([{ id: 'custom_z', name: 'Curl au pupitre' }], DEFAULT_EXERCISES, NEW_DEFAULTS_V24).some((e) => e.id === 'Preacher_Curl'));
 });
 
 test('removeItemAt : retrait en séance, supersets cohérents, entrée non modifiée', async () => {

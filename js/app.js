@@ -1,8 +1,8 @@
 // AppMuscu : routeur et écrans.
 import * as db from './db.js';
-import { artKey, artSrc, decorOf, fitOf, glowLayer, muscleMap } from './exart.js';
+import { artKey, artSrc, decorOf, fitOf, glowLayer, muscleMap, videoOf } from './exart.js';
 import { planHipThrust, missingDefaults, HT_FLAG, HT_BACKUP, translateCues, purgeFixedBugs, planPairs, PAIR_FLAG, planMuscles, MUSCLES_FLAG } from './migrate.js';
-import { DEFAULT_EXERCISES, DEFAULT_WORKOUTS, DEFAULT_REST_SEC, NEW_DEFAULTS_V23 } from './defaults.js';
+import { DEFAULT_EXERCISES, DEFAULT_WORKOUTS, DEFAULT_REST_SEC, NEW_DEFAULTS_V23, NEW_DEFAULTS_V24 } from './defaults.js';
 import { epley, countSets, bestOf, detectPR, previousSetsFor, lastTime, sessionStats, exerciseSeries, nextWorkout, parseNum, formatDuration, fmtKg, round1, suggestNext, trainedDays, warmupWeight, supersetGroup, supersetLabels, removeItemAt, moveItem, weekStreak, weekStart, setPairIds, isPair, loadFactor } from './stats.js';
 import { sprite, mascotPop, motivationPop, showSplash, showFinale, sessionKind, FLAME } from './mascot.js';
 import { DEFAULT_CUES } from './cues.js';
@@ -12,7 +12,7 @@ import * as sync from './sync.js';
 import { lineChart } from './charts.js';
 import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, weightEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
 
-export const APP_VERSION = '2.3.1';
+export const APP_VERSION = '2.4.0';
 
 /* ---------- État en mémoire ---------- */
 const state = {
@@ -61,6 +61,8 @@ const exVis = (ex, cls, mapCls = '') => {
   if (!k) return `<span class="exv">${img(ex, cls)}${map}</span>`;
   const cue = cls === 'exo-img' ? exCue(ex) : '';
   const side = cue ? `<span class="ex-cue"><span class="ex-cue-t">Consigne</span><span class="ex-cue-x">${cueHtml(cue)}</span></span>` : map;
+  const v = videoOf(k);
+  if (v) return `<span class="exv art vid ${cls} ${cue ? 'has-cue' : ''}"><video class="exv-vid" src="${v}" autoplay muted loop playsinline preload="metadata" aria-label="Vidéo de l'exercice, toucher pour le plein écran"></video>${side}</span>`;
   return `<span class="exv art d${decorOf(k)} ${cls} ${cue ? 'has-cue' : ''}"><span class="ex-neon" aria-hidden="true"></span><span class="exv-in" style="--fit:${fitOf(k)}"><img src="${artSrc(k)}" alt="" decoding="async">${glowLayer(k)}</span>${side}</span>`;
 };
 const exName = (id) => state.exercises.get(id)?.name || id;
@@ -83,19 +85,21 @@ const feelRow = (cur, attrs) => `<div class="feel" role="group" aria-label="Ress
  * Sous une série (ou un tour) : ligne repliée « Série correcte · note » avec un crayon,
  * ou, en édition, ressenti + note + Valider. key = identifiant unique de l'éditeur ouvert.
  */
-const subLine = ({ key, done, feel, note, noun, fem, feelAttrs, noteAttrs, okAttrs, editAttrs }) => {
+const subLine = ({ key, done, feel, note, noun, fem, feelAttrs, noteAttrs, okAttrs, editAttrs, fail, failAttrs, half, halfAttrs, extra = '' }) => {
   if (state.ui.editSub === key) {
     return `<div class="set-sub sub-edit">${done ? feelRow(feel, feelAttrs) : ''}
+      ${done && failAttrs ? `<button class="btn sm fail-btn ${fail ? 'on' : ''}" ${failAttrs} aria-pressed="${!!fail}">À l'échec</button>` : ''}
+      ${done && halfAttrs ? `<button class="btn sm fail-btn ${half ? 'on half' : ''}" ${halfAttrs} aria-pressed="${!!half}">+ Demi-reps</button>` : ''}
       <input class="field" type="text" placeholder="Note (facultatif)" value="${esc(note || '')}" ${noteAttrs}>
       <button class="btn sm sub-ok" ${okAttrs}>Valider</button></div>`;
   }
   const f = done && feel ? `${noun} ${FEEL_ADJ[feel][fem ? 0 : 1]}` : '';
-  const txt = [f && `<b class="feel-${feel}">${f}</b>`, note && `<span class="muted">${esc(note)}</span>`].filter(Boolean).join(' · ');
-  return `<div class="set-sub sub-sum"><span class="grow small">${txt}</span><button class="btn icon sm pen" ${editAttrs} aria-label="Ressenti et note">✎</button></div>`;
+  const txt = [f && `<b class="feel-${feel}">${f}</b>`, done && fail && '<b class="feel-4">à l\'échec</b>', done && half && '<b class="feel-3">+ demi-reps</b>', note && `<span class="muted">${esc(note)}</span>`].filter(Boolean).join(' · ');
+  return `<div class="set-sub sub-sum"><span class="grow small">${txt}</span>${extra}<button class="btn icon sm pen" ${editAttrs} aria-label="Ressenti, échec et note">✎</button></div>`;
 };
 const FEEL_ADJ = { 1: ['facile', 'facile'], 2: ['correcte', 'correct'], 3: ['dure', 'dur'], 4: ['à bloc', 'à bloc'] };
 /** Affichage court d'une série : « éch. 60×12 », « 80×8 @8 ». */
-const fmtSet = (z) => z.skip ? 'non fait' : `${z.warm ? 'éch. ' : ''}${fmtKg(z.w)}×${z.r}${z.feel ? ` (${FEEL_TXT[z.feel]})` : z.rpe ? ` @${z.rpe}` : ''}`;
+const fmtSet = (z) => z.skip ? 'non fait' : `${z.warm ? 'éch. ' : ''}${z.drop ? '↘ ' : ''}${fmtKg(z.w)}×${z.r}${z.fail ? ' échec' : ''}${z.half ? ' +demi' : ''}${z.feel ? ` (${FEEL_TXT[z.feel]})` : z.rpe ? ` @${z.rpe}` : ''}`;
 const exRest = (exId) => state.exercises.get(exId)?.restSec || state.restSec;
 const GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 // Bouton retour : flèche ronde (le texte reste pour les lecteurs d'écran).
@@ -143,7 +147,7 @@ async function boot() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   window.addEventListener('hashchange', route);
   route();
-  if (state.splash) showSplash({ line: state.active ? 'Prêt pour une nouvelle séance ?' : splashLine() });
+  if (state.splash) showSplash({ line: state.active ? "Ta séance t'attend, on reprend ?" : splashLine() });
   registerSW();
   // Rattrape un envoi raté (pas de réseau, appli fermée trop vite).
   sync.pushNow().catch(() => {});
@@ -155,8 +159,14 @@ function splashLine() {
   if (!last) return 'Prêt pour ta première séance ?';
   const days = Math.floor((Date.now() - last.start) / 86400000);
   if (days >= 3) return `${days} jours sans séance… On s'y remet ?`;
-  return 'Prêt pour une nouvelle séance ?';
+  return WELCOME[Math.floor(Math.random() * WELCOME.length)];
 }
+/** Schémas de séries proposés : valeur = reps par série, séparées par des tirets. */
+const SCHEMES = [['', 'Libre (reps de la dernière fois)'], ['12-10-8-6', 'Pyramide 12-10-8-6'], ['6-6-8-10', 'Pyramide inversée 6-6-8-10'],
+  ['6-6-12-12', '2 × 6 lourd + 2 × 12'], ['10-10-10', '3 × 10'], ['12-12-12', '3 × 12'], ['8-8-8-8', '4 × 8'], ['15-12-10', '15-12-10']];
+const schemeReps = (v) => { const a = String(v || '').split('-').map(Number).filter((x) => Number.isInteger(x) && x > 0); return a.length ? a : null; };
+const WELCOME = ['Prêt pour ta prochaine séance ?', 'On remet ça ?', "Le banc t'attend.", 'Une séance de plus vers ton objectif.',
+  "Aujourd'hui, l'exécution avant la charge.", 'Petite séance ou grosse séance, elle compte.', 'Prêt à faire mieux que la dernière fois ?'];
 
 async function reload() {
   const [ex, wk, ss, rest, active, warm, splash, timerAdj, body, goal, sound] = await Promise.all([db.getAll('exercises'), db.getAll('workouts'), db.getAll('sessions'), db.kvGet('restSec'), db.kvGet('active'), db.kvGet('warm'), db.kvGet('splash'), db.kvGet('timerAdj'), db.kvGet('body'), db.kvGet('goal'), db.kvGet('sound')]);
@@ -190,13 +200,18 @@ async function migrateHipThrust() {
   await reload();
 }
 
-/** v2.3 : Belt squat et Crunch à la machine ajoutés au catalogue perso s'ils n'y sont pas (une seule fois). */
+/**
+ * Nouveaux exercices par défaut ajoutés au catalogue perso s'ils n'y sont pas, une seule fois par version :
+ * v2.3 Belt squat et Crunch à la machine, v2.4 les 6 exercices filmés par Johan.
+ */
 async function addNewDefaults() {
-  if (await db.kvGet('defaults-v23')) return;
-  for (const e of missingDefaults([...state.exercises.values()], DEFAULT_EXERCISES, NEW_DEFAULTS_V23)) {
-    await db.put('exercises', e); state.exercises.set(e.id, e);
+  for (const [flag, ids] of [['defaults-v23', NEW_DEFAULTS_V23], ['defaults-v24', NEW_DEFAULTS_V24]]) {
+    if (await db.kvGet(flag)) continue;
+    for (const e of missingDefaults([...state.exercises.values()], DEFAULT_EXERCISES, ids)) {
+      await db.put('exercises', e); state.exercises.set(e.id, e);
+    }
+    await db.kvSet(flag, true);
   }
-  await db.kvSet('defaults-v23', true);
 }
 
 /** v2.3 : consignes anglaises connues passées en français (copie d'origine gardée dans kv 'cues-en-backup'). */
@@ -286,6 +301,8 @@ function route() {
 const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
 
 app.addEventListener('click', (e) => {
+  const vid = e.target.closest('.exv-vid');
+  if (vid) { e.preventDefault(); if (vid.webkitEnterFullscreen) vid.webkitEnterFullscreen(); else vid.requestFullscreen?.(); return; }
   const el = e.target.closest('[data-act]');
   if (el && handlers[el.dataset.act]) { e.preventDefault(); handlers[el.dataset.act](el, e); }
 });
@@ -448,7 +465,7 @@ async function startSession(workoutId, mood) {
   unlockAudio();
   state.active = {
     id: uid(), workoutId: w.id, workoutName: w.name, start: Date.now(), end: null, restSec: state.restSec, timer: null,
-    items: w.items.map((it, k) => buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1)),
+    items: w.items.map((it, k) => buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1, it.scheme)),
   };
   if (mood) state.active.mood = mood;
   state.ui.exIndex = 0;
@@ -457,7 +474,7 @@ async function startSession(workoutId, mood) {
 }
 
 /** Exercice de séance : séries préremplies depuis la dernière fois, échauffement ajouté si une charge est connue. */
-function buildItem(exerciseId, n, ss = false) {
+function buildItem(exerciseId, n, ss = false, scheme = null) {
   // Unilatéral (hors superset) : séries gauche puis droite, préremplies par côté, échauffement commun en tête.
   if (state.exercises.get(exerciseId)?.uni && !ss) {
     const lts = { L: lastTime(state.sessions, exerciseId, null, 'L'), R: lastTime(state.sessions, exerciseId, null, 'R') };
@@ -475,9 +492,13 @@ function buildItem(exerciseId, n, ss = false) {
     return item;
   }
   const lt = lastTime(state.sessions, exerciseId, null, 'B');
+  // Schéma de séries (ex. pyramide 12-10-8-6) : objectif de reps par série, le nombre de séries suit le schéma.
+  const goals = schemeReps(scheme);
+  if (goals) n = goals.length;
   const sets = Array.from({ length: n }, (_, k) => {
     const ref = lt?.sets[k] || lt?.sets[lt.sets.length - 1];
-    return { w: ref ? ref.w : '', r: ref ? ref.r : '', done: false };
+    const goal = goals?.[k];
+    return { w: ref ? ref.w : '', r: goal || (ref ? ref.r : ''), done: false, ...(goal ? { goal } : {}) };
   });
   const item = { exerciseId, name: exName(exerciseId), restSec: exRest(exerciseId), planned: n, ss, sets };
   if (state.warm.on) addWarmup(item);
@@ -610,21 +631,26 @@ function viewSession() {
   const best = bestOf(previousSetsFor(state.sessions, null, it.exerciseId, null, 'B'));
   const sug = suggestForMood(lt, it.planned || it.sets.length, s.mood);
   const rest = it.restSec || s.restSec || state.restSec;
-  const work = it.sets.filter((z) => !z.warm);
+  // Séries de travail : hors échauffement et hors drop sets (un drop set prolonge la série qui le précède).
+  const work = it.sets.filter((z) => !z.warm && !z.drop);
   const doneN = work.filter((z) => z.done).length;
   let wn = 0;
   const rows = it.sets.map((st, k) => {
-    const lab = st.warm ? 'Éch.' : String(++wn);
-    const name = st.warm ? 'échauffement' : `série ${wn}`;
+    const lab = st.warm ? 'Éch.' : st.drop ? '↘' : String(++wn);
+    const name = st.warm ? 'échauffement' : st.drop ? `drop set après la série ${wn}` : `série ${wn}`;
+    // « + Drop set » : sur une série validée, seulement en bout de chaîne (pas si un drop la suit déjà).
+    const dropBtn = st.done && !it.sets[k + 1]?.drop ? `<button class="btn sm ghost drop-btn" data-act="adddrop" data-k="${k}">+ Drop set</button>` : '';
+    const slowHint = st.slow && !st.done ? '<div class="set-sub drop-hint small">1 rép lente (3 s descente, 3 s montée), puis reps propres jusqu\'à l\'échec</div>' : '';
     const sub = st.warm
       ? `<div class="set-sub warm-sub"><span class="small muted">Échauffement léger, 12 à 15 reps : hors records et hors volume</span>${st.done ? '' : `<button class="btn sm ghost" data-act="delwarm">Retirer</button>`}</div>`
-      : subLine({ key: `${i}-${k}`, done: st.done, feel: st.feel, note: st.note, noun: 'Série', fem: true,
+      : slowHint + subLine({ key: `${i}-${k}`, done: st.done, feel: st.feel, note: st.note, noun: st.drop ? 'Drop' : 'Série', fem: !st.drop,
         feelAttrs: `data-act="feel" data-k="${k}"`, noteAttrs: `data-change="setnote" data-k="${k}" aria-label="Note ${name}"`,
-        okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="${i}-${k}"` });
-    return `<div class="set-wrap ${st.warm ? 'warm' : ''}"><div class="set ${st.done ? 'done' : ''} ${state.ui.justSet === `${i}-${k}` ? 'just' : ''}">
+        okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="${i}-${k}"`,
+        fail: st.fail, failAttrs: `data-act="fail" data-k="${k}"`, half: st.half, halfAttrs: `data-act="half" data-k="${k}"`, extra: dropBtn });
+    return `<div class="set-wrap ${st.warm ? 'warm' : ''} ${st.drop ? 'drop' : ''}"><div class="set ${st.done ? 'done' : ''} ${state.ui.justSet === `${i}-${k}` ? 'just' : ''}">
       <span class="n">${lab}</span>
       <label><input class="field num" type="text" inputmode="decimal" value="${esc(typeof st.w === 'number' ? fmtKg(st.w) : st.w)}" data-input="setval" data-k="${k}" data-f="w" ${st.done ? 'disabled' : ''} aria-label="Poids ${name}${isPair(it.exerciseId) ? ', un haltère' : ''}"><em>${isPair(it.exerciseId) ? 'kg/haltère' : 'kg'}</em></label>
-      <label><input class="field num" type="text" inputmode="numeric" value="${esc(st.r)}" data-input="setval" data-k="${k}" data-f="r" ${st.done ? 'disabled' : ''} aria-label="Répétitions ${name}"><em>reps</em></label>
+      <label><input class="field num" type="text" inputmode="numeric" value="${esc(st.r)}" data-input="setval" data-k="${k}" data-f="r" ${st.done ? 'disabled' : ''} aria-label="Répétitions ${name}${st.goal ? `, objectif ${st.goal}` : ''}"><em>${st.goal ? `obj. ${st.goal}` : 'reps'}</em></label>
       ${st.done ? `<button class="btn icon undo" data-act="undo" data-k="${k}" aria-label="Annuler ${name}">↺</button>` : `<button class="btn icon ok" data-act="validate" data-k="${k}" aria-label="Valider ${name}">✓</button>`}
       ${st.pr?.length ? '<span class="prtag">🏆</span>' : ''}
     </div>${sub}</div>`;
@@ -653,7 +679,7 @@ function viewSession() {
     </section>`, {
     ...nav,
     nextbtn: () => {
-      const done = work.filter((z) => z.done);
+      const done = it.sets.filter((z) => z.done && !z.warm);
       nav.goEx(i + 1);
       if (!done.length) return;
       const vol = loadFactor(it) * done.reduce((a, z) => a + z.w * z.r, 0);
@@ -665,13 +691,27 @@ function viewSession() {
     subedit: (el) => { state.ui.editSub = el.dataset.key; keepScroll(viewSession); app.querySelector('.sub-edit input')?.focus(); },
     subok: () => { const f = app.querySelector('.sub-edit input'); f?.blur(); state.ui.editSub = null; keepScroll(viewSession); },
     feel: (el) => { const st = it.sets[+el.dataset.k]; const v = +el.dataset.v; if (st.feel === v) delete st.feel; else st.feel = v; saveActive(); keepScroll(viewSession); },
+    fail: (el) => { const st = it.sets[+el.dataset.k]; if (st.fail) delete st.fail; else st.fail = true; saveActive(); keepScroll(viewSession); },
+    half: (el) => { const st = it.sets[+el.dataset.k]; if (st.half) delete st.half; else st.half = true; saveActive(); keepScroll(viewSession); },
+    adddrop: async (el) => {
+      const k = +el.dataset.k;
+      const src = it.sets[k];
+      const v = await modal(`<h3>Prolonger la série</h3><p class="muted small">${fmtKg(src.w)} kg × ${src.r}. La ligne ajoutée suit cette série, sans repos.</p>`,
+        [{ label: 'Drop set (−20 %)', value: 'drop', cls: 'primary' }, { label: '1 rép lente + échec (−30 %)', value: 'slow' }, { label: 'Annuler', value: null, cls: 'ghost' }]);
+      if (!v) return;
+      const step = isPair(it.exerciseId) ? 1 : 2.5;
+      const w = Math.max(0, Math.round((Number(src.w) || 0) * (v === 'slow' ? 0.7 : 0.8) / step) * step);
+      it.sets.splice(k + 1, 0, { w, r: '', done: false, drop: true, ...(v === 'slow' ? { slow: true } : {}) });
+      saveActive(); keepScroll(viewSession);
+      toast(v === 'slow' ? `${fmtKg(w)} kg : 1 rép lente, puis jusqu'à l'échec` : `Drop set à ${fmtKg(w)} kg, enchaîne sans repos`);
+    },
     validate: (el) => validateSet(i, +el.dataset.k),
     undo: (el) => { const st = it.sets[+el.dataset.k]; st.done = false; delete st.pr; delete st.at; saveActive(); keepScroll(viewSession); },
     addset: () => { const l = work[work.length - 1]; it.sets.push({ w: l?.w ?? '', r: l?.r ?? '', done: false }); saveActive(); keepScroll(viewSession); },
     delset: () => { it.sets.pop(); saveActive(); keepScroll(viewSession); },
     addwarm: () => { if (addWarmup(it)) { saveActive(); keepScroll(viewSession); } else toast('Saisis d\'abord la charge de la 1re série : l\'échauffement en est calculé.'); },
     delwarm: () => { it.sets = it.sets.filter((z) => !z.warm); saveActive(); keepScroll(viewSession); },
-    applysug: () => { for (const z of it.sets) if (!z.done && !z.warm) { z.w = sug.w; z.r = sug.r; } saveActive(); keepScroll(viewSession); toast(`Séries réglées sur ${sugTxt}`); },
+    applysug: () => { for (const z of it.sets) if (!z.done && !z.warm && !z.drop) { z.w = sug.w; z.r = sug.r; } saveActive(); keepScroll(viewSession); toast(`Séries réglées sur ${sugTxt}`); },
     rest: async (el) => {
       it.restSec = readRest(el); saveActive();
       if (ex) { ex.restSec = it.restSec; await db.put('exercises', ex); }
@@ -1361,15 +1401,17 @@ function viewWorkoutEdit(id) {
         <a class="grow" href="#/exercise/${esc(it.exerciseId)}"><strong>${esc(exName(it.exerciseId))}</strong><div class="muted small">${esc(ex?.muscles || '')}</div></a>
         <div class="stepper"><button class="btn icon" data-act="sm" data-k="${k}">−</button><span>${it.sets}<small> séries</small></span><button class="btn icon" data-act="sp" data-k="${k}">+</button></div>
         <div class="col"><button class="btn icon sm" data-act="up" data-k="${k}" ${k === 0 ? 'disabled' : ''} aria-label="Monter">↑</button><button class="btn icon sm" data-act="down" data-k="${k}" ${k === w.items.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button></div>
-        <button class="btn icon danger-text" data-act="rm" data-k="${k}" aria-label="Retirer">✕</button></li>${k < w.items.length - 1
+        <button class="btn icon danger-text" data-act="rm" data-k="${k}" aria-label="Retirer">✕</button></li>
+        <li class="scheme-row"><label class="small muted">Schéma</label><select class="field sm" data-change="scheme" data-k="${k}" aria-label="Schéma de séries">${SCHEMES.map(([v, l]) => `<option value="${v}" ${(it.scheme || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></li>${k < w.items.length - 1
         ? `<li class="sslink"><button class="btn sm ${it.ss ? 'on' : 'ghost'}" data-act="ss" data-k="${k}">${it.ss ? '⛓ En superset avec le suivant' : 'Lier au suivant (superset)'}</button></li>` : ''}`;
     }).join('') || '<li class="muted">Aucun exercice pour l\'instant.</li>'}</ul>
     <p class="muted small">Superset : les exercices liés s'enchaînent sans repos, le repos vient après le dernier du groupe.</p>
     <button class="btn primary big" data-act="add">+ Ajouter un exercice</button>
     ${dangerBtn('delw', 'Supprimer cette séance')}`, {
     name: async (el) => { w.name = el.value.trim() || w.name; await save(); toast('Nom enregistré'); },
-    sm: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.max(1, it.sets - 1); await save(); keepScroll(() => viewWorkoutEdit(id)); },
-    sp: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.min(10, it.sets + 1); await save(); keepScroll(() => viewWorkoutEdit(id)); },
+    sm: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.max(1, it.sets - 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
+    scheme: async (el) => { const it = w.items[+el.dataset.k]; if (el.value) { it.scheme = el.value; it.sets = schemeReps(el.value).length; } else delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
+    sp: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.min(10, it.sets + 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     up: async (el) => { const k = +el.dataset.k; [w.items[k - 1], w.items[k]] = [w.items[k], w.items[k - 1]]; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     down: async (el) => { const k = +el.dataset.k; [w.items[k + 1], w.items[k]] = [w.items[k], w.items[k + 1]]; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     rm: async (el) => { w.items.splice(+el.dataset.k, 1); if (w.items.length) w.items[w.items.length - 1].ss = false; await save(); keepScroll(() => viewWorkoutEdit(id)); },

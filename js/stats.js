@@ -170,7 +170,8 @@ export function previousSetsFor(sessions, current, exerciseId, exceptSet, side =
 export function lastTime(sessions, exerciseId, exceptSessionId, side) {
   const sorted = sessions.filter((s) => s.end && s.id !== exceptSessionId).sort((a, b) => b.start - a.start);
   for (const s of sorted) {
-    const sets = doneSets(s, exerciseId, side);
+    // Drop sets exclus : ils ne servent pas à préremplir ni à suggérer la séance suivante.
+    const sets = doneSets(s, exerciseId, side).filter((z) => !z.drop);
     if (sets.length) {
       const top = sets.reduce((a, b) => (b.w > a.w || (b.w === a.w && b.r > a.r) ? b : a));
       return { date: s.start, sets: sets.map(({ w, r, feel }) => (feel ? { w, r, feel } : { w, r })), top: { w: top.w, r: top.r } };

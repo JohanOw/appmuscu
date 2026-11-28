@@ -112,6 +112,8 @@ export const FIXED_BUGS = [
   { t: 1794832205174, v: '2.3.1' }, // changer l'ordre des exercices en séance
   { t: 1794832084191, v: '2.3.1' }, // échauffement en unilatéral
   { t: 1794832237667, v: '2.3.1' }, // barre de défilement pendant le repos
+  { t: 1795872903151, v: '2.4.0' }, // phrases de repos (rester dans sa bulle)
+  { t: 1795357249607, v: '2.4.0' }, // dégressif / drop set
 ];
 
 /** Sépare le carnet en entrées gardées et entrées corrigées (copies, liste d'entrée non modifiée). */

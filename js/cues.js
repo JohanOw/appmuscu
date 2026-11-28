@@ -26,3 +26,28 @@ export const DEFAULT_CUES = {
   Standing_Calf_Raises: "Amplitude complète : talons bien bas, puis sur la pointe.\nPause 1 s en haut, pas de rebond en bas.\nGenoux tendus sans être verrouillés.",
   Seated_Calf_Raise: "Amplitude complète, pause en haut et en bas.\nMouvement lent, sans rebond.",
 };
+
+// v2.4 : consignes du coach (reformulées), source assets/exercices-videos-conseils.xlsx.
+// Elles remplacent les consignes par défaut ci-dessus ; une consigne modifiée dans l'appli reste prioritaire.
+Object.assign(DEFAULT_CUES, {
+  Dumbbell_Bench_Press: "Mouvement toujours contrôlé, sans toucher les haltères en haut.\nÉchauffe-toi avec une série avant, surtout en séries courtes et lourdes.\nÀ l'échec, garde un mouvement propre et arrête-toi quand ça ne passe plus.",
+  Cable_Crossover: "Règle la hauteur de poulie selon ton confort, quitte à la descendre un peu.\nPlace-toi bien au milieu, un pied devant l'autre pour la stabilité.\nMouvement contrôlé, avec contraction à chaque répétition.",
+  Side_Lateral_Raise: "Ne monte pas plus haut que les épaules pour ne pas engager les trapèzes.\nContrôle la descente.\nGarde le dos immobile : dès que le mouvement se dégrade, repose les haltères.",
+  Pullups: "Place-toi au milieu de la barre, step sous les pieds si trop petit.\nPrise large en pronation, serrée en supination ou marteau selon ton épaule.\nContrôle la descente.\nLeste (5 à 10 kg entre les pieds ou ceinture) quand tu dépasses 10-12 reps.",
+  "Wide-Grip_Lat_Pulldown": "Avance bien sur le siège, dos légèrement penché, puis reste statique.\nLa demi-amplitude part du bas, suivie de l'amplitude complète sans repos.\nDernière série : une rép avec 3 secondes dans chaque phase, puis échec.\nÀ l'échec, reste propre et arrête-toi avant de te balancer.",
+  Seated_Cable_Rows: "Penche-toi légèrement en avant, puis ne bouge plus, sans balancer le dos.\nRamène la poignée le plus bas possible vers le nombril.\nDernière série : une rép avec 3 secondes en relâchant et 3 en tirant, puis échec.",
+  Barbell_Curl: "Barre EZ ou droite selon le confort de tes poignets.\nContraction en haut, descente contrôlée.\nDernière série : une rép avec 3 secondes à la montée, comme si la barre était très lourde.\nArrête-toi quand tu commences à balancer avec le dos.",
+  Hammer_Curls: "Prépare les haltères au pied du banc pour enchaîner sans pause.\nPossible aux deux bras ou en unilatéral.\nSi tu sens les deltoïdes antérieurs, fais-le en unilatéral avec les bras sur les côtés.",
+  Leg_Press: "Pieds au milieu, ni trop bas (bas du dos) ni trop haut (ischios, fessiers).\nBas du dos bien collé dans l'angle du siège.\nDescends tout doucement, avec un maximum de contrôle.\nNe verrouille pas les jambes en haut : reste semi-tendu.",
+  Lying_Leg_Curls: "Demi-reps partant du haut, puis amplitude complète enchaînée sans repos.\nContrôle la descente et marque la contraction en haut.\nDernière série : une rép avec 3 secondes dans chaque phase, puis échec.",
+  Leg_Extensions: "Règle bien la machine et garde le bas du dos collé dans l'angle du dossier.\nContracte fort en haut, puis contrôle la descente sans que les poids se touchent.\nMains sur les quadriceps pour mieux sentir le muscle.\nHaut du corps immobile, seules les jambes bougent.",
+  Machine_Crunch: "Installe-toi bien et colle le dos sans le bouger.\nContraction à chaque rép, phase excentrique contrôlée.\nAbaisse le siège au maximum pour augmenter l'amplitude.",
+  Seated_Leg_Curl: "Règle bien la machine, jambes tendues au maximum au départ.\nBas du dos bien collé dans l'angle du dossier.\nContrôle la phase de relâchement, puis contraction en bas à chaque rép.\nMains sur les ischios pour mieux sentir le muscle.",
+  custom_mwc3pgerg6alc: "Contracte fort les triceps en bas à chaque répétition.\nContrôle les deux phases, mouvement propre.\nAdopte la position qui te met le plus à l'aise.\nAstuce : deux cordes de même longueur donnent plus d'amplitude.",
+  Butterfly: "Règle l'amplitude avec les repères au-dessus de la tête : parallèle à l'épaule si peu mobile.\nMouvement contrôlé dans les deux phases.\nLâche les poignées une à la fois, jamais les deux ensemble.\nDernière série : une rép avec 3 secondes en phase excentrique, puis échec.",
+  Reverse_Machine_Flyes: "Règle le siège et mets les poignées en position la plus reculée pour toute l'amplitude.\nPoitrine collée, ventre décollé pour bien respirer.\nContracte à chaque rép et relâche doucement.\nDernière série : 1 rép avec 3 secondes à la montée et 3 à la descente, puis échec.",
+  Barbell_Shrug: "Prise un peu plus large que les épaules, décroche la barre puis lance le mouvement.\nMarque la contraction en haut, puis relâche complètement en bas.\nSangles et ceinture possibles si besoin.",
+  Preacher_Curl: "Ne tends pas complètement les bras en bas : risque de déchirure.\nPieds bien ancrés, siège réglé pour être bien assis.\nContraction en haut, mouvement sans élan.",
+  Hyperextensions_Back_Extensions: "Enchaîne après la H machine.\nEnroule légèrement la tête et le dos pour limiter l'aide des ischios.\nLeste d'un disque (5 à 20 kg) quand tu peux dépasser 12 reps.",
+  "Barbell_Incline_Bench_Press_-_Medium_Grip": "Choisis une prise qui ne gêne pas : serrée, moyenne ou large.\nDécroche la barre en contrôle et privilégie la propreté plutôt que la charge.\nDernière série : une rép avec 3 secondes en descente et 3 secondes en montée, puis échec.",
+});
