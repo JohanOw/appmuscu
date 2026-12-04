@@ -114,6 +114,8 @@ export const FIXED_BUGS = [
   { t: 1794832237667, v: '2.3.1' }, // barre de défilement pendant le repos
   { t: 1795872903151, v: '2.4.0' }, // phrases de repos (rester dans sa bulle)
   { t: 1795357249607, v: '2.4.0' }, // dégressif / drop set
+  { t: 1796217747539, v: '2.5.0' }, // modifier une séance passée (+ ÷ 2 avant une date)
+  { t: 1795872015061, v: '2.5.0' }, // respiration dans les consignes
 ];
 
 /** Sépare le carnet en entrées gardées et entrées corrigées (copies, liste d'entrée non modifiée). */
@@ -161,4 +163,36 @@ export function planMuscles(exercises, map = MUSCLES_BY_NAME) {
   return exercises
     .filter((e) => !String(e.muscles || '').trim() && map[normName(e.name)])
     .map((e) => ({ ...clone(e), muscles: map[normName(e.name)] }));
+}
+
+/* ---------- Noms d'exercices (v2.5) ---------- */
+export const NAMES_FLAG = 'mig-names-v25';
+// Face pull remplacé par le pull-over poulie haute (même identifiant, aucun historique), Seated Leg Curl en français.
+export const RENAMES = [
+  { id: 'Face_Pull', from: 'Face pull', name: 'Pull-over poulie haute', muscles: ['Épaules arrière', 'Dos'] },
+  { id: 'Seated_Leg_Curl', from: 'Seated Leg Curl', name: 'Leg curl assis', muscles: ['hamstrings', 'Ischios'] },
+];
+
+/**
+ * Renomme les exercices connus, seulement si le nom n'a pas été changé à la main.
+ * Le champ muscles n'est remplacé que s'il vaut encore l'ancienne valeur. Les séances passées suivent le nouveau nom.
+ * Renvoie des copies et une sauvegarde (noms et muscles d'origine).
+ */
+export function planRenames(exercises, sessions, list = RENAMES) {
+  const out = { exercises: [], sessions: [], backup: [] };
+  const done = new Map();
+  for (const r of list) {
+    const e = exercises.find((x) => x.id === r.id);
+    if (!e || normName(e.name) !== normName(r.from)) continue;
+    const n = { ...clone(e), name: r.name };
+    if (String(e.muscles || '').trim() === r.muscles[0]) n.muscles = r.muscles[1];
+    out.backup.push({ id: e.id, name: e.name, muscles: e.muscles });
+    out.exercises.push(n); done.set(r.id, r);
+  }
+  const hit = (it) => done.has(it?.exerciseId) && it.name;
+  for (const s of sessions) {
+    if (!(s.items || []).some(hit)) continue;
+    out.sessions.push({ ...clone(s), items: s.items.map((it) => (hit(it) ? { ...clone(it), name: done.get(it.exerciseId).name } : clone(it))) });
+  }
+  return out;
 }

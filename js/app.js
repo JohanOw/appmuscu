@@ -1,18 +1,19 @@
 // AppMuscu : routeur et écrans.
 import * as db from './db.js';
 import { artKey, artSrc, decorOf, fitOf, glowLayer, muscleMap, videoOf } from './exart.js';
-import { planHipThrust, missingDefaults, HT_FLAG, HT_BACKUP, translateCues, purgeFixedBugs, planPairs, PAIR_FLAG, planMuscles, MUSCLES_FLAG } from './migrate.js';
+import { planHipThrust, missingDefaults, HT_FLAG, HT_BACKUP, translateCues, purgeFixedBugs, planPairs, PAIR_FLAG, planMuscles, MUSCLES_FLAG, planRenames, NAMES_FLAG } from './migrate.js';
 import { DEFAULT_EXERCISES, DEFAULT_WORKOUTS, DEFAULT_REST_SEC, NEW_DEFAULTS_V23, NEW_DEFAULTS_V24 } from './defaults.js';
 import { epley, countSets, bestOf, detectPR, previousSetsFor, lastTime, sessionStats, exerciseSeries, nextWorkout, parseNum, formatDuration, fmtKg, round1, suggestNext, trainedDays, warmupWeight, supersetGroup, supersetLabels, removeItemAt, moveItem, weekStreak, weekStart, setPairIds, isPair, loadFactor } from './stats.js';
 import { sprite, mascotPop, motivationPop, showSplash, showFinale, sessionKind, FLAME } from './mascot.js';
 import { DEFAULT_CUES } from './cues.js';
 import { RestTimer, unlockAudio, beepEnd, beepRecord, beepExercise, beepFinish, REST_SOUNDS, setSoundPrefs, previewRest, audioState, keepScreenOn, wakeLockSupported, screenLocked, lastWakeError, fmtClock } from './timer.js';
 import { buildBackupFile, shareOrDownload, readBackup, restoreBackup } from './backup.js';
+import { blockAt, rightTarget, targetLine, leftRef, breathLine, planRecovery, RECOVERY_FLAG, PAIN_ZONES, fmtPain, painReport, recomputePRs, halveBefore } from './recovery.js';
 import * as sync from './sync.js';
 import { lineChart } from './charts.js';
 import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, weightEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
 
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.5.0';
 
 /* ---------- État en mémoire ---------- */
 const state = {
@@ -59,7 +60,7 @@ const exVis = (ex, cls, mapCls = '') => {
   const map = muscleMap(ex?.muscles, mapCls);
   const k = hasArt(ex);
   if (!k) return `<span class="exv">${img(ex, cls)}${map}</span>`;
-  const cue = cls === 'exo-img' ? exCue(ex) : '';
+  const cue = cls === 'exo-img' ? cueShow(ex) : '';
   const side = cue ? `<span class="ex-cue"><span class="ex-cue-t">Consigne</span><span class="ex-cue-x">${cueHtml(cue)}</span></span>` : map;
   const v = videoOf(k);
   if (v) return `<span class="exv art vid ${cls} ${cue ? 'has-cue' : ''}"><video class="exv-vid" src="${v}" autoplay muted loop playsinline preload="metadata" aria-label="Vidéo de l'exercice, toucher pour le plein écran"></video>${side}</span>`;
@@ -77,6 +78,8 @@ const restPicker = (cur, act) => {
 /** Lit la valeur d'un restPicker (en secondes, au moins 5 s). */
 const readRest = (el) => { const b = el.closest('.restpick'); return Math.max(5, +b.querySelector('[data-u="m"]').value * 60 + +b.querySelector('[data-u="s"]').value); };
 const exCue = (ex) => ex?.cue ?? DEFAULT_CUES[ex?.id] ?? '';
+/** Consigne affichée : celle de l'exercice, plus une ligne de respiration si elle n'en parle pas déjà. */
+const cueShow = (ex) => { const c = exCue(ex); return ex ? [c, breathLine(ex, c)].filter(Boolean).join('\n') : c; };
 const FEEL = [[1, 'Facile'], [2, 'Correct'], [3, 'Dur'], [4, 'À bloc']];
 const FEEL_TXT = { 1: 'facile', 2: 'correct', 3: 'dur', 4: 'à bloc' };
 /** Rangée de 4 boutons de ressenti. attrs : attributs data-* propres à l'appelant (action, série). */
@@ -132,6 +135,8 @@ async function boot() {
   await purgeBugs();
   await migratePairs();
   await migrateMuscles();
+  await migrateRecovery();
+  await migrateNames();
   await migrateNotes();
   // Repos en cours, ou terminé appli fermée depuis moins de 30 min : l'écran « C'est parti » s'affiche.
   const tt = state.active?.timer;
@@ -239,6 +244,29 @@ async function migrateMuscles() {
   await db.kvSet(MUSCLES_FLAG, true);
 }
 
+/**
+ * v2.5 : séances « Push récup » et « Pull récup » (rééducation du biceps droit), créées une seule fois.
+ * Ajoute 3 exercices à un bras et passe 3 exercices en unilatéral. Enregistrées en base, donc incluses
+ * dans la sauvegarde et envoyées par la synchro GitHub à la fin du démarrage (sync.pushNow).
+ */
+async function migrateRecovery() {
+  if (await db.kvGet(RECOVERY_FLAG)) return;
+  const p = planRecovery([...state.exercises.values()], state.workouts);
+  for (const e of [...p.create, ...p.update]) { await db.put('exercises', e); state.exercises.set(e.id, e); }
+  for (const w of p.workouts) { await db.put('workouts', w); state.workouts.push(w); }
+  await db.kvSet(RECOVERY_FLAG, { at: Date.now(), missing: p.missing });
+}
+
+/** v2.5 : Face pull devient « Pull-over poulie haute », Seated Leg Curl devient « Leg curl assis » (une seule fois, copie gardée). */
+async function migrateNames() {
+  if (await db.kvGet(NAMES_FLAG)) return;
+  const p = planRenames([...state.exercises.values()], state.sessions);
+  if (p.backup.length) await db.kvSet('names-v25-backup', { at: Date.now(), exercises: p.backup });
+  for (const e of p.exercises) { await db.put('exercises', e); state.exercises.set(e.id, e); }
+  for (const s of p.sessions) { await db.put('sessions', s); const i = state.sessions.findIndex((x) => x.id === s.id); if (i >= 0) state.sessions[i] = s; }
+  await db.kvSet(NAMES_FLAG, true);
+}
+
 /** Carnet de bugs : retire ce qui est corrigé (liste FIXED_BUGS), copie gardée dans kv 'bugs-fixed'. */
 async function purgeBugs() {
   const { keep, removed } = purgeFixedBugs(await db.kvGet('bugs'));
@@ -328,7 +356,7 @@ function modal(html, buttons) {
       m.classList.remove('show'); m.onclick = null;
       const value = buttons[b.dataset.i].value;
       const input = m.querySelector('input, textarea');
-      resolve(value === 'input' ? input.value : value);
+      resolve(value === 'input' ? input.value : value === 'form' ? [...m.querySelectorAll('input, textarea')].map((x) => (x.type === 'checkbox' ? x.checked : x.value)) : value);
     };
     m.querySelector('input')?.focus();
   });
@@ -463,12 +491,46 @@ async function startSession(workoutId, mood) {
   unlockAudio();
   state.active = {
     id: uid(), workoutId: w.id, workoutName: w.name, start: Date.now(), end: null, restSec: state.restSec, timer: null,
-    items: w.items.map((it, k) => buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1)),
+    items: w.items.map((it, k) => {
+      const item = buildItem(it.exerciseId, it.sets, !!it.ss && k < w.items.length - 1);
+      if (it.opt) item.opt = true;
+      if (it.hint) item.hint = it.hint;
+      return item;
+    }),
   };
   if (mood) state.active.mood = mood;
+  // v2.5 : séance récup, côté droit prérempli avec la cible du bloc quand il est vide.
+  if (w.recovery) {
+    state.active.recovery = true;
+    for (const it of state.active.items) if (it.uni) applyRightTarget(it, state.active, true);
+  }
   state.ui.exIndex = 0;
   await saveActive(true);
   go('#/session');
+}
+
+/** v2.5 : cible du bras droit (séance récup) : bloc du jour × charge gauche (saisie du jour, sinon dernière fois). */
+function rightPlan(it, s) {
+  const block = blockAt(Date.now());
+  const left = leftRef(it.sets, lastTime(state.sessions, it.exerciseId, s?.id, 'L'));
+  const w = rightTarget({ leftW: left, block, pair: isPair(it.exerciseId) });
+  const r = parseInt(String(block.reps).split('-').pop(), 10);
+  return { block, w, r };
+}
+
+/** Remplit les séries droites non faites avec la cible (onlyEmpty : seulement les cases vides). Renvoie false sans charge gauche. */
+function applyRightTarget(it, s, onlyEmpty = false) {
+  const { w, r } = rightPlan(it, s);
+  if (!(w > 0)) return false;
+  for (const z of it.sets) {
+    if (z.side !== 'R' || z.done || z.warm) continue;
+    if (onlyEmpty && z.w !== '' && z.w != null) continue;
+    z.w = w; z.r = r;
+  }
+  // Échauffement droit pas encore fait : recalculé sur la cible droite (onlyEmpty : seulement s'il est vide).
+  const wr = it.sets.find((z) => z.warm && z.side === 'R' && !z.done);
+  if (wr && !(onlyEmpty && wr.w !== '' && wr.w != null)) { const ww = warmupWeight(w, state.warm.pct); if (ww > 0) { wr.w = ww; wr.r = state.warm.reps; } }
+  return true;
 }
 
 /** Exercice de séance : séries préremplies depuis la dernière fois, échauffement ajouté si une charge est connue. */
@@ -506,9 +568,16 @@ function buildItem(exerciseId, n, ss = false, scheme = null) {
 /** Ajoute la série d'échauffement en tête (pct % de la 1re série de travail × reps réglées). Renvoie false sans charge connue. */
 function addWarmup(it) {
   if (it.sets.some((z) => z.warm)) return false;
-  const first = it.sets.find((z) => !z.warm);
+  const first = it.sets.find((z) => !z.warm && z.side !== 'R');
   const w = warmupWeight(parseNum(first?.w), state.warm.pct);
   if (!(w > 0)) return false;
+  if (it.uni) {
+    // Unilatéral : un échauffement par côté, chacun calculé sur la 1re série de son côté (droite vide si inconnue).
+    const wr = warmupWeight(parseNum(it.sets.find((z) => !z.warm && z.side === 'R')?.w), state.warm.pct);
+    it.sets.unshift({ w, r: state.warm.reps, done: false, warm: true, side: 'L' },
+      { w: wr > 0 ? wr : '', r: wr > 0 ? state.warm.reps : '', done: false, warm: true, side: 'R' });
+    return true;
+  }
   it.sets.unshift({ w, r: state.warm.reps, done: false, warm: true });
   return true;
 }
@@ -663,11 +732,12 @@ function viewSession() {
     <section class="card exo">
       <button class="imgbtn" data-act="zoom">${exVis(ex, 'exo-img')}</button>
       <div class="exo-head"><h2>${esc(it.name)}</h2><button class="btn sm ghost" data-act="swap">⇄ Remplacer</button></div>
+      ${it.opt || it.hint ? `<p class="muted small">${[it.opt ? 'Optionnel' : '', esc(it.hint || '')].filter(Boolean).join(' · ')}</p>` : ''}
       <div class="rest-line"><span class="grow rest-lbl"><span aria-hidden="true">⏱</span> Repos pour cet exercice</span>${restPicker(rest, 'rest')}</div>
       <p class="last">${lt ? `La dernière fois : <strong>${fmtKg(lt.top.w)} kg × ${lt.top.r}</strong> <span class="muted small">(${fmtDay(lt.date)} · ${lt.sets.map((z) => `${fmtKg(z.w)}×${z.r}`).join(', ')})</span>` : '<span class="muted">Première fois sur cet exercice</span>'}</p>
       ${sug && anyUndone ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>` : ''}
       ${best.count ? `<p class="muted small">Record : ${fmtKg(best.maxW)} kg · 1RM estimé ${fmtKg(round1(best.maxE1rm))} kg</p>` : ''}
-      ${cue && !hasArt(ex) ? `<p class="cue-neon">${cueHtml(cue)}</p>` : ''}<p>${cueBtn(it.exerciseId, !!cue)}</p>
+      ${cueShow(ex) && !hasArt(ex) ? `<p class="cue-neon">${cueHtml(cueShow(ex))}</p>` : ''}<p>${cueBtn(it.exerciseId, !!cue)}</p>
       <div class="sets">${rows}</div>
       <div class="row gap"><button class="btn" data-act="addset">+ Série</button>
         ${work.length > 1 && lastWork && !lastWork.done ? '<button class="btn ghost" data-act="delset">− Série</button>' : ''}
@@ -716,7 +786,7 @@ function viewSession() {
       toast(`Repos de ${fmtClock(it.restSec * 1000)} enregistré pour ${it.name}`);
     },
     swap: () => swapExercise(i),
-    zoom: () => modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${exCue(ex) ? `<p class="cue-neon">${cueHtml(exCue(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]),
+    zoom: () => modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${cueShow(ex) ? `<p class="cue-neon">${cueHtml(cueShow(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]),
   });
   startClock(s);
 }
@@ -771,7 +841,7 @@ function viewSuperset(s, group) {
       <span class="small muted">${lt ? `Dernière fois : ${fmtKg(lt.top.w)} × ${lt.top.r}` : 'Première fois'}</span>
       <button class="btn sm ghost" data-act="ssswap" data-m="${m}">⇄ Remplacer</button></div>`;
   }).join('');
-  const cues = its.map((it) => [it, exCue(state.exercises.get(it.exerciseId))]).filter(([, c]) => c);
+  const cues = its.map((it) => [it, cueShow(state.exercises.get(it.exerciseId))]).filter(([, c]) => c);
   const lastW = works.map((w) => w[w.length - 1]);
   const canDel = nR > 1 && lastW.every((z) => !z || !z.done);
   const after = group[group.length - 1] + 1;
@@ -812,7 +882,7 @@ function viewSuperset(s, group) {
       toast(`Repos de ${fmtClock(last.restSec * 1000)} après chaque tour`);
     },
     ssswap: (el) => swapExercise(group[+el.dataset.m]),
-    sszoom: (el) => { const ex = state.exercises.get(its[+el.dataset.m].exerciseId); modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${exCue(ex) ? `<p class="cue-neon">${cueHtml(exCue(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]); },
+    sszoom: (el) => { const ex = state.exercises.get(its[+el.dataset.m].exerciseId); modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${cueShow(ex) ? `<p class="cue-neon">${cueHtml(cueShow(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]); },
   });
   startClock(s);
 }
@@ -859,14 +929,21 @@ function viewUni(s, i, group) {
       okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="u${i}-${p}"` });
     return `<div class="set-wrap"><div class="v-grow ${p === cur ? 'cur' : ''}">${circle}${cell(pr[0], p, 'L')}${cell(pr[1], p, 'R')}</div>${sub}</div>`;
   }).join('');
-  // Échauffement (un seul, pour les deux côtés) : hors records et hors volume.
-  const wk = it.sets.findIndex((z) => z.warm);
-  const ws = wk < 0 ? null : it.sets[wk];
+  // Échauffement : une case par côté (ancien échauffement sans côté = gauche). Hors records et hors volume.
+  const wks = [it.sets.findIndex((z) => z.warm && z.side !== 'R'), it.sets.findIndex((z) => z.warm && z.side === 'R')].map((k) => (k < 0 ? null : k));
+  const ws = wks.some((k) => k != null);
+  const wDone = ws && wks.every((k) => k == null || it.sets[k].done);
+  const wCell = (k, side) => {
+    if (k == null) return '<div class="v-cell fut">–</div>';
+    const st = it.sets[k];
+    if (st.done) return st.skip ? '<div class="v-cell fut">non fait</div>' : `<div class="v-cell">${fmtKg(st.w)} × ${st.r}</div>`;
+    const lab = `échauffement ${side === 'L' ? 'gauche' : 'droite'}`;
+    return `<div class="v-in"><input type="text" inputmode="decimal" value="${fmtW(st.w)}" data-input="setval" data-k="${k}" data-f="w" aria-label="Poids ${lab}" placeholder="kg"><span aria-hidden="true">×</span><input type="text" inputmode="numeric" value="${esc(st.r)}" data-input="setval" data-k="${k}" data-f="r" aria-label="Répétitions ${lab}" placeholder="reps"></div>`;
+  };
   const warmRow = !ws ? '' : `<div class="set-wrap warm"><div class="v-grow">
-      <span class="v-cir">Éch.</span>
-      ${ws.done ? `<div class="v-cell">${fmtKg(ws.w)} × ${ws.r}</div>` : `<div class="v-in"><input type="text" inputmode="decimal" value="${fmtW(ws.w)}" data-input="setval" data-k="${wk}" data-f="w" aria-label="Poids échauffement" placeholder="kg"><span aria-hidden="true">×</span><input type="text" inputmode="numeric" value="${esc(ws.r)}" data-input="setval" data-k="${wk}" data-f="r" aria-label="Répétitions échauffement" placeholder="reps"></div>`}
-      <div class="v-warm-b">${ws.done ? `<button class="btn icon undo" data-act="undo" data-k="${wk}" aria-label="Annuler l'échauffement">↺</button>` : `<button class="btn icon ok" data-act="validate" data-k="${wk}" aria-label="Valider l'échauffement">✓</button>`}</div></div>
-      <div class="set-sub warm-sub"><span class="small muted">Échauffement léger, les deux côtés : hors records et hors volume</span>${ws.done ? '' : '<button class="btn sm ghost" data-act="delwarm">Retirer</button>'}</div></div>`;
+      ${wDone ? `<button class="v-cir done" data-act="wundo" aria-label="Annuler l'échauffement">Éch.</button>` : '<span class="v-cir">Éch.</span>'}
+      ${wCell(wks[0], 'L')}${wCell(wks[1], 'R')}</div>
+      <div class="set-sub warm-sub"><span class="small muted">Échauffement léger : hors records et hors volume</span>${wDone ? '' : '<span class="warm-acts"><button class="btn sm ghost" data-act="delwarm">Retirer</button><button class="btn sm ok" data-act="wpair">✓ Valider</button></span>'}</div></div>`;
   const anyDone = it.sets.some((z) => z.done && !z.warm);
   // Côté absent de la séance la plus récente : « non fait » plutôt qu'une charge plus ancienne.
   const lastDate = Math.max(ltL?.date || 0, ltR?.date || 0);
@@ -883,14 +960,18 @@ function viewUni(s, i, group) {
   const lastPair = pairs[pairs.length - 1];
   const nav = navHandlers(s, group);
   const pDone = pairs.filter(pairDone).length;
+  const rp = s.recovery ? rightPlan(it, s) : null;
   render(`${sessionTop(s, group).replace('<span class="small muted"></span>', `<span class="small muted">${pDone}/${pairs.length} séries</span>`)}
     <h1 class="v-h1">${esc(it.name)}</h1>
-    <div class="v-chips"><span class="v-chip uni">Unilatéral</span>${s.mood ? `<span class="v-chip">${esc(moodLabel(s.mood))}</span>` : ''}</div>
+    <div class="v-chips"><span class="v-chip uni">Unilatéral</span>${it.opt ? '<span class="v-chip">Optionnel</span>' : ''}${s.recovery ? '<span class="v-chip">Récup</span>' : ''}${s.mood ? `<span class="v-chip">${esc(moodLabel(s.mood))}</span>` : ''}</div>
     <button class="imgbtn v-imgbtn" data-act="zoom">${exVis(ex, 'uni-img')}</button>
     <div class="rest-line v-rest"><span class="grow rest-lbl"><span aria-hidden="true">⏱</span> Repos pour cet exercice</span>${restPicker(rest, 'rest')}</div>
     <p class="v-cuebtn">${cueBtn(it.exerciseId, !!exCue(ex))}</p>
     <section class="card v-last">${ltL || ltR ? `<div class="v-eyebrow">La dernière fois</div>${lastLine(ltL, 'G')}${lastLine(ltR, 'D')}` : '<div class="v-sub">Première fois en unilatéral sur cet exercice.</div>'}
-      <p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>Gauche : suggestion de progression. Droite : charge libre, pas de suggestion (rééducation).</span></p>
+      ${it.hint ? `<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>${esc(it.hint)}</span></p>` : ''}
+      ${rp ? `<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>${esc(targetLine(rp.block, rp.w))}${rp.block.early ? ' (bloc 1 à partir du 7 décembre)' : ''}</span></p>
+      ${cur >= 0 ? `<button class="btn suggest" data-act="applyright"><span>${rp.w > 0 ? `Droite : ${fmtKg(rp.w)} kg × ${rp.r}` : 'Droite : calculer depuis le gauche'}</span><span class="small">Appliquer</span></button>` : ''}`
+      : '<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>Gauche : suggestion de progression. Droite : charge libre, pas de suggestion (rééducation).</span></p>'}
       ${sug && cur >= 0 ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Gauche aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>` : ''}
     </section>
     <section class="card v-uni">
@@ -911,8 +992,8 @@ function viewUni(s, i, group) {
     ...nav,
     setval: (el) => { it.sets[+el.dataset.k][el.dataset.f] = el.value; saveActive(); },
     upair: () => validatePair(i, pairs[cur]),
-    validate: (el) => validateSet(i, +el.dataset.k),
-    undo: (el) => { const st = it.sets[+el.dataset.k]; st.done = false; delete st.pr; delete st.at; saveActive(); keepScroll(viewSession); },
+    wpair: () => validatePair(i, wks),
+    wundo: () => { for (const k of wks) if (k != null) { const st = it.sets[k]; st.done = false; delete st.pr; delete st.at; if (st.skip) { st.w = ''; st.r = ''; delete st.skip; } } saveActive(); keepScroll(viewSession); },
     addwarm: () => { if (addWarmup(it)) { saveActive(); keepScroll(viewSession); } else toast('Saisis d’abord la charge gauche de la 1re série : l’échauffement en est calculé.'); },
     delwarm: () => { it.sets = it.sets.filter((z) => !z.warm); saveActive(); keepScroll(viewSession); },
     subedit: (el) => { state.ui.editSub = el.dataset.key; keepScroll(viewSession); app.querySelector('.sub-edit input')?.focus(); },
@@ -926,13 +1007,18 @@ function viewUni(s, i, group) {
     },
     udel: () => { const ks = lastPair.filter((k) => k != null).sort((a, b) => b - a); for (const k of ks) it.sets.splice(k, 1); saveActive(); keepScroll(viewSession); },
     applysug: () => { for (const z of it.sets) if (!z.done && !z.warm && z.side !== 'R') { z.w = sug.w; z.r = sug.r; } saveActive(); keepScroll(viewSession); toast(`Côté gauche réglé sur ${sugTxt}`); },
+    applyright: () => {
+      // Recalculé au moment de l'appui : la charge gauche vient peut-être d'être saisie.
+      const p = rightPlan(it, s);
+      if (applyRightTarget(it, s)) { saveActive(); keepScroll(viewSession); toast(`Côté droit réglé sur ${fmtKg(p.w)} kg × ${p.r}`); } else toast('Saisis d’abord la charge gauche : la cible droite en est calculée.');
+    },
     rest: async (el) => {
       it.restSec = readRest(el); saveActive();
       if (ex) { ex.restSec = it.restSec; await db.put('exercises', ex); }
       toast(`Repos de ${fmtClock(it.restSec * 1000)} enregistré pour ${it.name}`);
     },
     swap: () => swapExercise(i),
-    zoom: () => modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${exCue(ex) ? `<p class="cue-neon">${cueHtml(exCue(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]),
+    zoom: () => modal(`${exVis(ex, 'zoom-img')}<p class="muted small">${esc(ex?.name || '')}</p>${cueShow(ex) ? `<p class="cue-neon">${cueHtml(cueShow(ex))}</p>` : ''}`, [{ label: 'Fermer', value: true }]),
   });
   startClock(s);
 }
@@ -955,15 +1041,16 @@ async function validatePair(i, ks) {
       Object.assign(it.sets[k], { w: 0, r: 0, done: true, skip: true, pr: [], at: Date.now() });
       // Côté sauté : la série suivante de ce côté part vide (pas de charge proposée).
       const nx = it.sets[k + 2];
-      if (nx && !nx.done && !nx.warm && nx.side === it.sets[k].side) { nx.w = ''; nx.r = ''; }
+      if (!it.sets[k].warm && nx && !nx.done && !nx.warm && nx.side === it.sets[k].side) { nx.w = ''; nx.r = ''; }
       continue;
     }
     const st = commitSet(i, k);
     if (st.pr.length) prs.push(st);
   }
-  state.ui.lastSet = todo.map((k) => [i, k]);
-  const finished = !it.sets.some((z) => !z.done && !z.warm);
-  state.ui.restAnim = finished ? 'epuise' : 'repos';
+  const warm = todo.every((k) => it.sets[k].warm);
+  state.ui.lastSet = warm ? null : todo.map((k) => [i, k]);
+  const finished = !warm && !it.sets.some((z) => !z.done && !z.warm);
+  state.ui.restAnim = warm ? 'echauf' : finished ? 'epuise' : 'repos';
   startRest(it.restSec || s.restSec || state.restSec);
   await saveActive(true);
   if (location.hash === '#/session') keepScroll(viewSession);
@@ -1276,7 +1363,9 @@ function viewRecap(id) {
       <div class="v-idea-s">${fmtT(st.volume)} t ${today ? 'aujourd\'hui' : 'ce jour-là'} · ${esc(eq.d)}</div></section>` : ''}
     ${recs ? `<h3 class="sec">${FLAME} Records battus</h3><ul class="list card">${recs}</ul>` : ''}
     ${unlocked.map((u) => `<section class="card v-ach"><div class="v-badge big">${TROPHY}</div><div class="grow"><div class="v-eyebrow">Succès débloqué</div><div class="v-ach-n">${esc(u.name)} · palier ${u.tier}</div><div class="v-sub">${esc(u.desc)}</div></div></section>`).join('')}
-    <h3 class="sec">Détail</h3><ul class="list card">${s.items.map((it, k) => `<li class="row"><div class="grow"><strong>${esc(it.name)}</strong><div class="muted small">${it.sets.map((z) => `${z.side ? `${z.side === 'R' ? 'D' : 'G'} ` : ''}${fmtSet(z)}`).join(' · ')}</div>${setNotes(it.sets)}</div><button class="btn icon sm" data-act="delitem" data-k="${k}" aria-label="Retirer cet exercice de la séance">✕</button></li>`).join('')}</ul>
+    ${s.recovery ? painCard(s) : ''}
+    <h3 class="sec">Détail</h3><ul class="list card">${s.items.map((it, k) => `<li class="row"><div class="grow"><strong>${esc(it.name)}</strong><div class="muted small">${it.sets.map((z) => `${z.side ? `${z.side === 'R' ? 'D' : 'G'} ` : ''}${fmtSet(z)}`).join(' · ')}</div>${setNotes(it.sets)}</div><button class="btn icon sm" data-act="edititem" data-k="${k}" aria-label="Modifier les séries de cet exercice">✎</button><button class="btn icon sm" data-act="delitem" data-k="${k}" aria-label="Retirer cet exercice de la séance">✕</button></li>`).join('')}</ul>
+    <p class="muted small">✎ corrige un poids ou des reps après coup ; les records sont recalculés.</p>
     <p class="muted small">Volume = somme des poids × répétitions des séries validées.</p>
     <p class="small muted" id="syncLine">Préparation de la sauvegarde…</p>
     <div class="v-btns"><button class="btn outline big" data-act="saveq" id="saveq">Sauvegarder et quitter</button>
@@ -1320,7 +1409,56 @@ function viewRecap(id) {
       toast('Exercice retiré');
       viewRecap(s.id);
     },
+    savepain: async () => {
+      const pain = { at: Date.now() };
+      for (const z of PAIN_ZONES) {
+        const v = String(document.getElementById(`pain_${z.k}`)?.value ?? '').trim();
+        const n = Number(v.replace(',', '.'));
+        if (v !== '' && Number.isFinite(n)) pain[z.k] = Math.max(0, Math.min(10, Math.round(n)));
+      }
+      const note = String(document.getElementById('pain_note')?.value ?? '').trim();
+      if (note) pain.note = note;
+      s.pain = pain;
+      await db.put('sessions', s);
+      toast('Ressenti enregistré');
+      keepScroll(() => viewRecap(s.id));
+    },
+    edititem: async (el) => {
+      const k = +el.dataset.k;
+      const it = s.items[k];
+      if (!it) return;
+      const rows = it.sets.map((z, j) => `<div class="edit-set"><span class="edit-lbl">S${j + 1}${z.side ? ` ${z.side === 'R' ? 'D' : 'G'}` : ''}${z.warm ? ' éch.' : ''}</span>
+        <input class="field" type="text" inputmode="decimal" value="${esc(z.skip ? '' : String(z.w ?? '').replace('.', ','))}" aria-label="Poids série ${j + 1} (kg)"><span>kg ×</span>
+        <input class="field" type="text" inputmode="numeric" value="${esc(z.skip ? '' : String(z.r ?? ''))}" aria-label="Reps série ${j + 1}">
+        <label class="edit-del"><input type="checkbox" aria-label="Supprimer la série ${j + 1}">Suppr.</label></div>`).join('');
+      const v = await modal(`<h3>Modifier : ${esc(it.name)}</h3>${rows}<p class="muted small">Poids vide ou 0 = série non faite. Coche « Suppr. » pour retirer une série.</p>`, [{ label: 'Annuler', value: null }, { label: 'Enregistrer', value: 'form', cls: 'primary' }]);
+      if (!v) return;
+      const sets = [];
+      it.sets.forEach((z, j) => {
+        const [w, r, del] = v.slice(j * 3, j * 3 + 3);
+        if (del) return;
+        const wn = Number(String(w).trim().replace(',', '.'));
+        const rn = parseInt(String(r).trim(), 10);
+        if (String(w).trim() === '' || !(wn > 0) || !(rn > 0)) {
+          // Une série vide n'est gardée que si elle était déjà non faite (côté sauté en unilatéral).
+          if (z.skip) sets.push(z);
+          else if (String(w).trim() === '' && String(r).trim() === '') sets.push({ ...z, skip: true, done: true });
+          else sets.push(z); // saisie invalide : on garde l'ancienne valeur
+          return;
+        }
+        const n = { ...z, w: Math.round(wn * 100) / 100, r: rn };
+        delete n.skip;
+        sets.push(n);
+      });
+      if (!sets.length) { toast('Aucune série restante : utilise ✕ pour retirer l’exercice.'); return; }
+      it.sets = sets;
+      await db.put('sessions', s);
+      await saveRecomputedPRs();
+      toast('Séance corrigée');
+      viewRecap(s.id);
+    },
   });
+
   // Fichier préparé à l'avance : sur iOS, le partage doit partir directement du clic.
   let ready = false, hasToken = false, pushP = Promise.resolve(false);
   Promise.all([buildBackupFile(), sync.getConfig()]).then(([f, cfg]) => {
@@ -1345,6 +1483,29 @@ function viewRecap(id) {
       return false;
     });
   });
+}
+
+/** Carte « Ressenti du bras droit » sur le récap des séances récup : notes de 0 à 10, pour le bilan kiné. */
+function painCard(s) {
+  const p = s.pain || {};
+  const fields = PAIN_ZONES.map((z) => `<label class="pain-f"><span>${esc(z.label)}</span><input class="field" id="pain_${z.k}" type="text" inputmode="numeric" maxlength="2" placeholder="0-10" value="${Number.isFinite(p[z.k]) ? p[z.k] : ''}"></label>`).join('');
+  return `<h3 class="sec">Ressenti du bras droit</h3><section class="card pain-card">
+    <p class="muted small">Douleur de 0 (rien) à 10 (insupportable), pendant ou juste après la séance.</p>
+    <div class="pain-grid">${fields}</div>
+    <textarea class="field" id="pain_note" rows="2" placeholder="Note pour le kiné (facultatif)" aria-label="Note pour le kiné">${esc(p.note || '')}</textarea>
+    <button class="btn primary" data-act="savepain">${s.pain ? 'Mettre à jour le ressenti' : 'Enregistrer le ressenti'}</button>
+    ${s.pain ? '<p class="muted small">Enregistré ✓ · retrouvé dans Progrès › Calendrier › Bilan kiné.</p>' : ''}</section>`;
+}
+
+/** Recalcule les records de tout l'historique après une correction, enregistre les séances touchées. */
+async function saveRecomputedPRs() {
+  const changed = recomputePRs(state.sessions);
+  for (const c of changed) {
+    await db.put('sessions', c);
+    const i = state.sessions.findIndex((x) => x.id === c.id);
+    if (i >= 0) state.sessions[i] = c;
+  }
+  return changed.length;
 }
 
 /** Notes de séries (« S2 : … ») sous un exercice, pour le récap et l'historique. */
@@ -1644,7 +1805,9 @@ function viewProgress() {
   let mw = null;
   if (tab === 'calendrier') {
     const hist = [...done].sort((a, z) => z.start - a.start);
+    const kine = done.some((x) => x.pain);
     body = `${calendarHtml()}
+      ${kine ? `<button class="card row v-link" data-act="kine"><div class="grow"><strong>Bilan kiné</strong><div class="muted small">Ressenti du bras droit, séance par séance, à copier</div></div><span class="plus">›</span></button>` : ''}
       ${done.length ? `<h3 class="sec">Évolution par type de séance</h3>${sessionTypesHtml(done)}
       <p class="muted small">Pourcentage : volume (poids × reps) de la dernière séance comparé à la précédente du même type.</p>
       <h3 class="sec">Historique</h3><ul class="list card">${hist.map((s) => { const st = sessionStats(s); return `<li class="row"><a class="grow row" href="#/recap/${esc(s.id)}"><div class="grow"><strong>${esc(s.workoutName)}</strong><div class="muted small">${fmtDay(s.start)} · ${fmtKg(st.volume)} kg · ${st.setCount} séries</div></div><span class="plus">›</span></a></li>`; }).join('')}</ul>
@@ -1698,6 +1861,12 @@ function viewProgress() {
     <div class="v-seg" role="tablist">${tabs}</div>
     ${body}`, {
     ptab: (el) => { state.ui.ptab = el.dataset.k; viewProgress(); },
+    kine: async () => {
+      const txt = painReport(state.sessions);
+      const v = await modal(`<h3>Bilan kiné</h3><div class="kine-txt">${esc(txt)}</div><p class="muted small">Notes de douleur de 0 à 10, saisies sur le récap des séances récup.</p>`, [{ label: 'Fermer', value: false }, { label: 'Copier', value: true, cls: 'primary' }]);
+      if (!v) return;
+      try { await navigator.clipboard.writeText(txt); toast('Bilan copié'); } catch { toast('Copie impossible : sélectionne le texte à la main.'); }
+    },
     ach: (el) => {
       const a = achievements(done, { goal: state.goal }).find((x) => x.id === el.dataset.id);
       if (!a) return;
@@ -1824,6 +1993,8 @@ function viewBody() {
   });
 }
 
+/** Date locale au format AAAA-MM-JJ (champ date). */
+const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function viewProgressExercise(id) {
   const series = exerciseSeries(state.sessions, id);
   const b = bestOf(previousSetsFor(state.sessions, null, id));
@@ -1836,13 +2007,35 @@ function viewProgressExercise(id) {
     <section class="card"><h3>1RM estimé (kg)</h3>${lineChart(pts('e1rm'))}
       <p class="muted small">1RM estimé : la charge que tu pourrais soulever une seule fois, calculée depuis ta meilleure série de chaque séance. C'est une estimation, fiable surtout entre 2 et 10 reps.</p></section>
     <section class="card"><h3>Volume par séance (kg)</h3>${lineChart(pts('volume'))}<p class="muted small">Volume = somme des poids × répétitions.</p></section>
-    <h3 class="sec">Historique</h3><ul class="list card">${hist.map((s) => `<li><strong>${fmtDay(s.start)}</strong> <span class="muted small">${esc(s.workoutName)}</span>${s.items.filter((it) => it.exerciseId === id).map((it) => `<div class="small">${it.sets.map((z) => `${fmtSet(z)}${z.pr?.length ? ' 🏆' : ''}`).join(' · ')}</div>${setNotes(it.sets)}`).join('')}</li>`).join('')}</ul>
+    ${hist.length ? `<h3 class="sec">Corriger les charges</h3><section class="card">
+      <div class="row"><span class="grow small">Séances avant le</span><input class="field" type="date" id="halfDate" value="${isoDay(Date.now())}" aria-label="Date limite"></div>
+      <button class="btn" data-act="half">Diviser les charges par 2</button>
+      <p class="muted small">Pour un haltère saisi comme le total des deux. Toutes les séances de cet exercice avant cette date (jour exclu), arrondi au 0,5 kg. Pour corriger une seule séance, ouvre-la ci-dessous et touche ✎.</p></section>` : ''}
+    <h3 class="sec">Historique</h3><ul class="list card">${hist.map((s) => `<li><a href="#/recap/${esc(s.id)}"><strong>${fmtDay(s.start)}</strong></a> <span class="muted small">${esc(s.workoutName)}</span>${s.items.filter((it) => it.exerciseId === id).map((it) => `<div class="small">${it.sets.map((z) => `${fmtSet(z)}${z.pr?.length ? ' 🏆' : ''}`).join(' · ')}</div>${setNotes(it.sets)}`).join('')}</li>`).join('')}</ul>
     ${hist.length ? dangerBtn('purge', 'Supprimer l\'historique de cet exercice') : ''}`, {
     purge: async () => {
       if (!(await confirmBox(`Supprimer tout l'historique de « ${esc(exName(id))} » (${hist.length} séance${hist.length > 1 ? 's' : ''}) ?<br>Les autres exercices de ces séances sont conservés. Une séance qui ne contenait que cet exercice est supprimée.`, 'Supprimer', 'danger'))) return;
       await purgeHistory(id);
       toast('Historique supprimé');
       go('#/progress');
+    },
+    half: async () => {
+      const d = document.getElementById('halfDate')?.value;
+      if (!d) { toast('Choisis une date.'); return; }
+      const [y, m, j] = d.split('-').map(Number);
+      const before = new Date(y, m - 1, j).getTime();
+      const r = halveBefore(state.sessions, id, before);
+      if (!r.sets) { toast('Aucune série avant cette date.'); return; }
+      if (!(await confirmBox(`Diviser par 2 les charges de « ${esc(exName(id))} » : ${r.sets} série${r.sets > 1 ? 's' : ''} dans ${r.sessions.length} séance${r.sessions.length > 1 ? 's' : ''} avant le ${esc(new Date(before).toLocaleDateString('fr-FR'))} ?<br>Exemple : 24 kg devient 12 kg. Les records sont recalculés.`, 'Diviser par 2'))) return;
+      for (const c of r.sessions) {
+        await db.put('sessions', c);
+        const i = state.sessions.findIndex((x) => x.id === c.id);
+        if (i >= 0) state.sessions[i] = c;
+      }
+      await saveRecomputedPRs();
+      sync.pushNow().catch(() => {});
+      toast('Charges corrigées');
+      keepScroll(() => viewProgressExercise(id));
     },
   });
 }

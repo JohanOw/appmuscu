@@ -1,6 +1,6 @@
 // Service worker : met l'appli en cache pour qu'elle marche sans réseau.
 // IMPORTANT : incrémenter VERSION à chaque mise en ligne, sinon l'iPhone garde l'ancienne version.
-const VERSION = 'appmuscu-v2.4.1';
+const VERSION = 'appmuscu-v2.5.0';
 const FILES = [
   './',
   './index.html',
@@ -17,6 +17,7 @@ const FILES = [
   './js/db.js',
   './js/defaults.js',
   './js/stats.js',
+  './js/recovery.js',
   './js/cues.js',
   './js/mascot.js',
   './js/sprites.js',
@@ -38,7 +39,9 @@ const FILES = [
   './img/mascotte/ex/Hyperextensions_Back_Extensions.webp',
   './img/mascotte/ex/Concentration_Curls.webp',
   './img/mascotte/ex/Leg_Extensions.webp',
+  './img/mascotte/ex/Hammer_Curls.webp', './img/mascotte/ex/Face_Pull.webp', './img/mascotte/ex/Seated_Leg_Curl.webp', './img/mascotte/ex/Recup_Incline_Convergent.webp',
   './img/mascotte/ex/Machine_Crunch.webp',
+  './img/mascotte/ex/Machine_Crunch_photo.webp',
   './img/mascotte/ex/Pullups.webp',
   './img/mascotte/ex/Side_Lateral_Raise.webp',
   './img/mascotte/ex/Standing_Calf_Raises.webp',
@@ -86,7 +89,7 @@ const VIDEO_CACHE = 'appmuscu-videos-1';
 const VIDEOS = ['Barbell_Incline_Bench_Press_-_Medium_Grip', 'Barbell_Shrug', 'Butterfly', 'Concentration_Curls',
   'Hyperextensions_Back_Extensions', 'Leg_Extensions', 'Leg_Press', 'Low_Cable_Triceps_Extension', 'Preacher_Curl',
   'Reverse_Machine_Flyes', 'Seated_Cable_Rows', 'Standing_Calf_Raises', 'Triceps_Pushdown', 'Wide-Grip_Lat_Pulldown',
-  'custom_mwc3pgerg6alc'].map((k) => `./img/videos/${k}.mp4`);
+  'custom_mwc3pgerg6alc', 'Hammer_Curls', 'Face_Pull', 'Seated_Leg_Curl', 'Recup_Incline_Convergent'].map((k) => `./img/videos/${k}.mp4`);
 
 /** Télécharge les vidéos absentes du cache. Une vidéo en échec n'empêche pas l'installation (reprise à la lecture). */
 async function cacheVideos() {

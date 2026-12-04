@@ -22,9 +22,9 @@ export const EX_ART = {
   Triceps_Pushdown: { decor: 1, video: 'img/videos/Triceps_Pushdown.mp4' },
   Concentration_Curls: { decor: 2, fit: 0.7, video: 'img/videos/Concentration_Curls.mp4' },
   Pullups: { decor: 2 },
-  'Barbell_Bench_Press_-_Medium_Grip': { decor: 2, fit: 0.9 },
+  'Barbell_Bench_Press_-_Medium_Grip': { decor: 1, fit: 0.7, src: 'Leverage_Chest_Press' }, // v2.5 : image de la machine convergente (choix de Johan)
   Belt_Squat: { decor: 1 },
-  Machine_Crunch: { decor: 1 },
+  Machine_Crunch: { decor: 1, fit: 0.75, src: 'Machine_Crunch_photo' }, // v2.5 : image choisie par Johan
   // v2.4 : vidéos filmées par Johan (assets/), vignette = image tirée de la vidéo
   Seated_Cable_Rows: { decor: 1, video: 'img/videos/Seated_Cable_Rows.mp4' },
   Leg_Press: { decor: 1, video: 'img/videos/Leg_Press.mp4' },
@@ -34,6 +34,14 @@ export const EX_ART = {
   'Barbell_Incline_Bench_Press_-_Medium_Grip': { decor: 1, video: 'img/videos/Barbell_Incline_Bench_Press_-_Medium_Grip.mp4' },
   Reverse_Machine_Flyes: { decor: 1, video: 'img/videos/Reverse_Machine_Flyes.mp4' },
   Hyperextensions_Back_Extensions: { decor: 1, video: 'img/videos/Hyperextensions_Back_Extensions.mp4' },
+  // v2.5 : images et animations choisies par Johan (assets/missings/exercises-pictures.xlsx)
+  Hammer_Curls: { decor: 2, video: 'img/videos/Hammer_Curls.mp4' },
+  Face_Pull: { decor: 1, video: 'img/videos/Face_Pull.mp4' }, // devenu « Pull-over poulie haute »
+  Seated_Leg_Curl: { decor: 1, video: 'img/videos/Seated_Leg_Curl.mp4' },
+  Recup_Incline_Convergent: { decor: 1, video: 'img/videos/Recup_Incline_Convergent.mp4' },
+  Standing_Military_Press: { decor: 1, fit: 0.7, src: 'custom_mwc3obllxirnj' },
+  Recup_Butterfly_Uni: { decor: 1, fit: 0.75, src: 'Butterfly' },
+  Recup_Tirage_Vertical_Uni: { decor: 1, src: 'Wide-Grip_Lat_Pulldown' },
   // Exercices perso de Johan (identifiants de son téléphone)
   custom_mw6hkglnchdog: { decor: 1 }, // Pendulum Squat
   custom_mw6hm706zjuhl: { decor: 2, fit: 0.7, src: 'Barbell_Hip_Thrust' }, // Hip thrust

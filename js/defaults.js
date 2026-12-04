@@ -18,7 +18,7 @@ export const DEFAULT_EXERCISES = [
   E('Wide-Grip_Lat_Pulldown', 'Tirage vertical', 'Dos'),
   E('Bent_Over_Barbell_Row', 'Rowing barre', 'Dos'),
   E('Seated_Cable_Rows', 'Rowing assis poulie', 'Dos'),
-  E('Face_Pull', 'Face pull', 'Épaules arrière'),
+  E('Face_Pull', 'Pull-over poulie haute', 'Dos'),
   E('Barbell_Curl', 'Curl barre', 'Biceps'),
   E('Hammer_Curls', 'Curl marteau', 'Biceps'),
   E('Barbell_Squat', 'Squat', 'Quadriceps'),

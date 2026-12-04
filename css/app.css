@@ -674,6 +674,8 @@ label.small { display: block; margin: 8px 0 4px; }
 .v-rest { margin: 4px 0 10px; }
 .v-uni .set-wrap.warm .v-cir { font-size: 11px; }
 .v-warm-b { display: flex; }
+.warm-acts { display: flex; gap: 6px; flex: none; }
+.warm-acts .btn { white-space: nowrap; }
 /* v2.3.1 : info et suggestion dans la carte « La dernière fois » (unilatéral). */
 .v-last .v-info, .v-last .btn.suggest { width: 100%; }
 .v-last .btn.suggest { margin-top: 6px; }
@@ -702,3 +704,15 @@ html:has(#timer.show:not(.mini)), body:has(#timer.show:not(.mini)) { overflow: h
 .scheme-row { display: flex; align-items: center; gap: 8px; padding: 0 0 10px 12px; border-top: 0 !important; }
 .scheme-row select { flex: 1; min-height: 36px; font-size: 14px; }
 .fail-btn.on.half { background: #ffb347; border-color: #ffb347; color: #1b1f3a; }
+
+/* v2.5 : ressenti (séances récup) et correction d'une séance passée */
+.pain-card { display: grid; gap: 10px; }
+.pain-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.pain-f { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; }
+.pain-f .field { width: 64px; text-align: center; }
+.edit-set { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 15px; }
+.edit-set .field { width: 64px; padding: 8px; text-align: center; }
+.edit-lbl { min-width: 46px; font-weight: 600; }
+.edit-del { display: flex; align-items: center; gap: 4px; font-size: 13px; margin-left: auto; }
+.kine-txt { white-space: pre-wrap; font-size: 14px; max-height: 50vh; overflow: auto; text-align: left; }
+button.v-link { width: 100%; text-align: left; font: inherit; cursor: pointer; }

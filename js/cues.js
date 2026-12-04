@@ -14,7 +14,8 @@ export const DEFAULT_CUES = {
   'Wide-Grip_Lat_Pulldown': "Poitrine sortie, léger recul du buste.\nTirer la barre vers le haut des pectoraux, coudes vers le bas.\nRemonter lentement jusqu'à l'étirement des dorsaux.",
   Bent_Over_Barbell_Row: "Dos plat, buste penché à environ 45°, genoux fléchis.\nTirer la barre vers le nombril, serrer les omoplates en haut.\nDescente contrôlée, sans arrondir le dos.",
   Seated_Cable_Rows: "Dos droit, poitrine sortie, pas de balancier du buste.\nTirer vers le nombril, coudes près du corps, omoplates serrées.\nRetour lent jusqu'à l'étirement.",
-  Face_Pull: "Corde à hauteur de visage.\nTirer vers le front en écartant les mains, coudes hauts.\nContracter l'arrière des épaules 1 s, retour lent.",
+  // v2.5 : Face_Pull est devenu « Pull-over poulie haute » (choix de Johan), même identifiant.
+  Face_Pull: "Debout face à la poulie haute, corde en main, buste penché vers l'avant, dos plat.\nBras presque tendus, coudes fixes : ramène la corde vers les cuisses.\nSerre les dorsaux 1 s en bas, puis remonte lentement.",
   Barbell_Curl: "Coudes fixes le long du corps, pas d'élan du dos.\nMonter en serrant les biceps, 1 s de contraction en haut.\nDescente lente jusqu'à l'extension.",
   Hammer_Curls: "Prise neutre (pouces vers le haut), coudes fixes.\nMonter sans tourner le poignet.\nDescente contrôlée.",
   Barbell_Squat: "Pieds largeur d'épaules, gainage serré avant de descendre.\nGenoux dans l'axe des pieds, dos neutre.\nDescendre au moins cuisses parallèles si la mobilité le permet, remonter en poussant le sol.",
