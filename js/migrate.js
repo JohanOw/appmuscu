@@ -118,6 +118,7 @@ export const FIXED_BUGS = [
   { t: 1795872015061, v: '2.5.0' }, // respiration dans les consignes
   { t: 1796831750832, v: '2.5.2' }, // drop set introuvable (unilatéral, superset, repos)
   { t: 1796831760414, v: '2.5.2' }, // superset avec unilatéral : gauche et droite dans le même tour
+  { t: 1797344639832, v: '2.5.3' }, // le son de l'appli coupait la musique (session ambient, confirmé sur l'iPhone)
 ];
 
 /** Sépare le carnet en entrées gardées et entrées corrigées (copies, liste d'entrée non modifiée). */

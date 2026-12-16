@@ -13,7 +13,7 @@ import * as sync from './sync.js';
 import { lineChart } from './charts.js';
 import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, weightEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
 
-export const APP_VERSION = '2.5.2';
+export const APP_VERSION = '2.5.3';
 
 /* ---------- État en mémoire ---------- */
 const state = {
