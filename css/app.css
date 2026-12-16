@@ -241,7 +241,7 @@ label.small { display: block; margin: 8px 0 4px; }
 #modal.show { display: flex; position: fixed; inset: 0; z-index: 50; background: rgba(12, 15, 34, .65); align-items: center; justify-content: center; padding: 16px; animation: fadein .2s; }
 .modal-box { background: var(--card); border-radius: 26px; padding: 20px; width: min(100%, 420px); max-height: 90vh; overflow: auto; animation: pop .3s var(--ease); }
 .modal-box p { margin-top: 0; }
-.modal-actions { display: flex; gap: 10px; margin-top: 16px; }
+.modal-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .modal-actions .btn { flex: 1; }
 .modal-box .btn.danger { background: var(--bad); border: 0; color: #fff; }
 .pick-list { list-style: none; padding: 0; margin: 0; max-height: 50vh; overflow: auto; }
@@ -716,3 +716,12 @@ html:has(#timer.show:not(.mini)), body:has(#timer.show:not(.mini)) { overflow: h
 .edit-del { display: flex; align-items: center; gap: 4px; font-size: 13px; margin-left: auto; }
 .kine-txt { white-space: pre-wrap; font-size: 14px; max-height: 50vh; overflow: auto; text-align: left; }
 button.v-link { width: 100%; text-align: left; font: inherit; cursor: pointer; }
+
+/* v2.5.1 : drop set visible partout (repos, unilatéral, superset) et unilatéral dans un superset */
+#timer .t-drop { width: 100%; max-width: 360px; min-height: 50px; margin: 2px 0; border: 2px dashed var(--accent); background: rgba(255, 95, 162, .1); color: #ff8fbf; font-size: 17px; border-radius: 25px; }
+#timer.ended .t-drop { display: none !important; }
+.ss-cell.uni { gap: 10px; }
+.ss-side { display: grid; gap: 4px; }
+.ss-sl { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.set-wrap.drop .drop-hint { display: flex; align-items: center; gap: 8px; }
+.set-wrap.drop .warm-acts { display: flex; gap: 6px; }

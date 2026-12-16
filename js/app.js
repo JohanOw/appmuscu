@@ -13,7 +13,7 @@ import * as sync from './sync.js';
 import { lineChart } from './charts.js';
 import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, weightEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
 
-export const APP_VERSION = '2.5.0';
+export const APP_VERSION = '2.5.2';
 
 /* ---------- État en mémoire ---------- */
 const state = {
@@ -706,7 +706,8 @@ function viewSession() {
     const lab = st.warm ? 'Éch.' : st.drop ? '↘' : String(++wn);
     const name = st.warm ? 'échauffement' : st.drop ? `drop set après la série ${wn}` : `série ${wn}`;
     // « + Drop set » : sur une série validée, seulement en bout de chaîne (pas si un drop la suit déjà).
-    const dropBtn = st.done && !it.sets[k + 1]?.drop ? `<button class="btn sm ghost drop-btn" data-act="adddrop" data-k="${k}">+ Drop set</button>` : '';
+    const dropBtn = canDrop(it, k) ? `<button class="btn sm ghost drop-btn" data-act="adddrop" data-k="${k}">+ Drop set</button>`
+      : st.drop && !st.done ? `<button class="btn sm ghost" data-act="deldrop" data-k="${k}">Retirer</button>` : '';
     const slowHint = st.slow && !st.done ? '<div class="set-sub drop-hint small">1 rép lente (3 s descente, 3 s montée), puis reps propres jusqu\'à l\'échec</div>' : '';
     const sub = st.warm
       ? `<div class="set-sub warm-sub"><span class="small muted">Échauffement léger, 12 à 15 reps : hors records et hors volume</span>${st.done ? '' : `<button class="btn sm ghost" data-act="delwarm">Retirer</button>`}</div>`
@@ -761,18 +762,8 @@ function viewSession() {
     feel: (el) => { const st = it.sets[+el.dataset.k]; const v = +el.dataset.v; if (st.feel === v) delete st.feel; else st.feel = v; saveActive(); keepScroll(viewSession); },
     fail: (el) => { const st = it.sets[+el.dataset.k]; if (st.fail) delete st.fail; else st.fail = true; saveActive(); keepScroll(viewSession); },
     half: (el) => { const st = it.sets[+el.dataset.k]; if (st.half) delete st.half; else st.half = true; saveActive(); keepScroll(viewSession); },
-    adddrop: async (el) => {
-      const k = +el.dataset.k;
-      const src = it.sets[k];
-      const v = await modal(`<h3>Prolonger la série</h3><p class="muted small">${fmtKg(src.w)} kg × ${src.r}. La ligne ajoutée suit cette série, sans repos.</p>`,
-        [{ label: 'Drop set (−20 %)', value: 'drop', cls: 'primary' }, { label: '1 rép lente + échec (−30 %)', value: 'slow' }, { label: 'Annuler', value: null, cls: 'ghost' }]);
-      if (!v) return;
-      const step = isPair(it.exerciseId) ? 1 : 2.5;
-      const w = Math.max(0, Math.round((Number(src.w) || 0) * (v === 'slow' ? 0.7 : 0.8) / step) * step);
-      it.sets.splice(k + 1, 0, { w, r: '', done: false, drop: true, ...(v === 'slow' ? { slow: true } : {}) });
-      saveActive(); keepScroll(viewSession);
-      toast(v === 'slow' ? `${fmtKg(w)} kg : 1 rép lente, puis jusqu'à l'échec` : `Drop set à ${fmtKg(w)} kg, enchaîne sans repos`);
-    },
+    adddrop: async (el) => { if (await addDrop([[i, +el.dataset.k]])) keepScroll(viewSession); },
+    deldrop: (el) => { it.sets.splice(+el.dataset.k, 1); saveActive(); keepScroll(viewSession); },
     validate: (el) => validateSet(i, +el.dataset.k),
     undo: (el) => { const st = it.sets[+el.dataset.k]; st.done = false; delete st.pr; delete st.at; saveActive(); keepScroll(viewSession); },
     addset: () => { const l = work[work.length - 1]; it.sets.push({ w: l?.w ?? '', r: l?.r ?? '', done: false }); saveActive(); keepScroll(viewSession); },
@@ -794,59 +785,114 @@ function viewSession() {
 /**
  * Superset : les exercices du groupe côte à côte (image, nom), puis une ligne par tour avec poids et reps de chacun.
  * Un seul ✓ valide le tour entier, le repos part après le tour.
+ * Exercice unilatéral dans un superset : une case Gauche et une case Droite dans le même tour (v2.5.1).
+ * Drop set : une ligne « ↘ » sous le tour qu'il prolonge.
  */
 function viewSuperset(s, group) {
   const its = group.map((x) => s.items[x]);
   const labs = supersetLabels(s.items);
   const last = its[its.length - 1];
   const rest = last.restSec || s.restSec || state.restSec;
-  const works = its.map((it) => it.sets.filter((z) => !z.warm));
-  const nR = Math.max(...works.map((w) => w.length));
+  // Créneaux par exercice : [k] pour un exercice classique, [kGauche, kDroite] pour un unilatéral.
+  const slotsOf = (it) => {
+    if (!it.uni) return it.sets.map((z, k) => (z.warm || z.drop ? null : [k])).filter(Boolean);
+    const L = [], R = [];
+    it.sets.forEach((z, k) => { if (!z.warm && !z.drop) (z.side === 'R' ? R : L).push(k); });
+    return Array.from({ length: Math.max(L.length, R.length) }, (_, p) => [L[p] ?? null, R[p] ?? null]);
+  };
+  const slots = its.map(slotsOf);
+  const nR = Math.max(...slots.map((sl) => sl.length));
+  // Un tour : une « part » par exercice (liste d'indices, null = côté absent), ou null si l'exercice n'a rien à ce tour.
+  const mk = (parts, kind, r) => ({ kind, r, parts, cells: parts.flatMap((ks, m) => (ks ? ks.filter((k) => k != null).map((k) => [group[m], k]) : [])) });
   const rounds = [];
   if (its.some((it) => it.sets.some((z) => z.warm))) {
-    rounds.push({ warm: true, cells: its.map((it, m) => { const k = it.sets.findIndex((z) => z.warm); return k < 0 ? null : [group[m], k]; }) });
+    rounds.push(mk(its.map((it) => {
+      const ks = it.uni ? [it.sets.findIndex((z) => z.warm && z.side !== 'R'), it.sets.findIndex((z) => z.warm && z.side === 'R')].map((k) => (k < 0 ? null : k))
+        : [it.sets.findIndex((z) => z.warm)].map((k) => (k < 0 ? null : k));
+      return ks.some((k) => k != null) ? ks : null;
+    }), 'warm'));
   }
-  for (let r = 0; r < nR; r++) rounds.push({ warm: false, cells: its.map((it, m) => { const z = works[m][r]; return z ? [group[m], it.sets.indexOf(z)] : null; }) });
+  for (let r = 0; r < nR; r++) {
+    const parts = slots.map((sl) => sl[r] || null);
+    rounds.push(mk(parts, 'work', r));
+    // Drop sets de ce tour, ligne par ligne (une chaîne de drops donne plusieurs lignes).
+    const depth = Math.max(0, ...parts.map((ks, m) => (ks ? Math.max(0, ...ks.map((k) => dropsAfter(its[m], k).length)) : 0)));
+    for (let j = 0; j < depth; j++) {
+      rounds.push(mk(parts.map((ks, m) => {
+        if (!ks) return null;
+        const d = ks.map((k) => dropsAfter(its[m], k)[j] ?? null);
+        return d.some((k) => k != null) ? d : null;
+      }), 'drop', r));
+    }
+  }
   const setOf = ([x, k]) => s.items[x].sets[k];
-  const roundDone = (rd) => rd.cells.every((c) => !c || setOf(c).done);
-  const doneN = rounds.filter((rd) => !rd.warm && roundDone(rd)).length;
+  const roundDone = (rd) => rd.cells.every((c) => setOf(c).done);
+  const doneN = rounds.filter((rd) => rd.kind === 'work' && roundDone(rd)).length;
+  const hasDrop = (r) => rounds.some((rd) => rd.kind === 'drop' && rd.r === r);
+  const inp = (x, k, f, aria, ph) => {
+    const st = s.items[x].sets[k];
+    const v = f === 'w' ? esc(typeof st.w === 'number' ? fmtKg(st.w) : st.w) : esc(st.r);
+    return `<label><input class="field num" type="text" inputmode="${f === 'w' ? 'decimal' : 'numeric'}" value="${v}" data-input="ssin" data-x="${x}" data-k="${k}" data-f="${f}" ${st.done ? 'disabled' : ''} aria-label="${aria}" placeholder="${ph}"><em>${ph}</em></label>`;
+  };
   let wn = 0;
-  const rows = rounds.map((rd, r) => {
-    const lab = rd.warm ? 'Éch.' : String(++wn);
-    const tour = rd.warm ? 'échauffement' : `tour ${wn}`;
+  const rows = rounds.map((rd, ri) => {
+    const lab = rd.kind === 'warm' ? 'Éch.' : rd.kind === 'drop' ? '↘' : String(++wn);
+    const tour = rd.kind === 'warm' ? 'échauffement' : rd.kind === 'drop' ? `drop set du tour ${wn}` : `tour ${wn}`;
     const done = roundDone(rd);
-    const cells = rd.cells.map((c, m) => {
-      if (!c) return '<div class="ss-cell empty">–</div>';
-      const st = setOf(c);
+    const cells = rd.parts.map((ks, m) => {
+      if (!ks) return '<div class="ss-cell empty">–</div>';
+      const x = group[m];
       const nm = esc(its[m].name);
-      return `<div class="ss-cell">${st.pr?.length ? '<span class="prtag">🏆</span>' : ''}
-        <label><input class="field num" type="text" inputmode="decimal" value="${esc(typeof st.w === 'number' ? fmtKg(st.w) : st.w)}" data-input="ssin" data-x="${c[0]}" data-k="${c[1]}" data-f="w" ${st.done ? 'disabled' : ''} aria-label="Poids ${nm}, ${tour}"><em>kg</em></label>
-        <label><input class="field num" type="text" inputmode="numeric" value="${esc(st.r)}" data-input="ssin" data-x="${c[0]}" data-k="${c[1]}" data-f="r" ${st.done ? 'disabled' : ''} aria-label="Répétitions ${nm}, ${tour}"><em>reps</em></label></div>`;
+      if (!its[m].uni) {
+        const st = s.items[x].sets[ks[0]];
+        return `<div class="ss-cell">${st.pr?.length ? '<span class="prtag">🏆</span>' : ''}${inp(x, ks[0], 'w', `Poids ${nm}, ${tour}`, 'kg')}${inp(x, ks[0], 'r', `Répétitions ${nm}, ${tour}`, 'reps')}</div>`;
+      }
+      // Unilatéral : Gauche puis Droite dans la même case. Côté laissé vide = « non fait » (rééducation).
+      const side = (k, sd) => {
+        const t = sd === 'L' ? 'Gauche' : 'Droite';
+        if (k == null) return `<div class="ss-side"><span class="ss-sl">${t}</span><span class="muted">–</span></div>`;
+        const st = s.items[x].sets[k];
+        if (st.done && st.skip) return `<div class="ss-side"><span class="ss-sl">${t}</span><span class="muted small">non fait</span></div>`;
+        const a = `${nm} ${t.toLowerCase()}, ${tour}`;
+        return `<div class="ss-side"><span class="ss-sl">${t}${st.pr?.length ? ' 🏆' : ''}</span>${inp(x, k, 'w', `Poids ${a}`, 'kg')}${inp(x, k, 'r', `Répétitions ${a}`, 'reps')}</div>`;
+      };
+      return `<div class="ss-cell uni">${side(ks[0], 'L')}${side(ks[1], 'R')}</div>`;
     }).join('');
-    const btn = done ? `<button class="btn icon undo" data-act="ssundo" data-r="${r}" aria-label="Annuler le ${tour}">↺</button>`
-      : `<button class="btn icon ok" data-act="ssok" data-r="${r}" aria-label="Valider le ${tour}">✓</button>`;
-    const first = setOf(rd.cells.find(Boolean));
-    const sub = rd.warm
-      ? (done ? '' : '<div class="set-sub warm-sub"><span class="small muted">Échauffement léger : hors records et hors volume</span><button class="btn sm ghost" data-act="ssdelwarm">Retirer</button></div>')
-      : subLine({ key: `ss${group[0]}-${r}`, done, feel: first.feel, note: first.note, noun: 'Tour', fem: false,
-        feelAttrs: `data-act="ssfeel" data-r="${r}"`, noteAttrs: `data-change="ssnote" data-r="${r}" aria-label="Note du ${tour}"`,
-        okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="ss${group[0]}-${r}"` });
-    return `<div class="set-wrap ${rd.warm ? 'warm' : ''}"><div class="set ss-row ${done ? 'done' : ''}" style="--m:${its.length}"><span class="n">${lab}</span>${cells}${btn}</div>${sub}</div>`;
+    const btn = done ? `<button class="btn icon undo" data-act="ssundo" data-r="${ri}" aria-label="Annuler le ${tour}">↺</button>`
+      : `<button class="btn icon ok" data-act="ssok" data-r="${ri}" aria-label="Valider le ${tour}">✓</button>`;
+    const first = setOf(rd.cells[0]);
+    const dropOk = rd.kind !== 'warm' && !hasDrop(rd.r) && rd.cells.some(([x, k]) => canDrop(s.items[x], k));
+    let sub;
+    if (rd.kind === 'warm') sub = done ? '' : '<div class="set-sub warm-sub"><span class="small muted">Échauffement léger : hors records et hors volume</span><button class="btn sm ghost" data-act="ssdelwarm">Retirer</button></div>';
+    else if (rd.kind === 'drop' && !done) {
+      const slow = rd.cells.some((c) => setOf(c).slow);
+      sub = `<div class="set-sub drop-hint small"><span class="grow">${slow ? '1 rép lente (3 s descente, 3 s montée), puis jusqu\'à l\'échec' : 'Drop set : enchaîne sans repos'}</span><button class="btn sm ghost" data-act="ssdrem" data-r="${ri}">Retirer</button></div>`;
+    } else {
+      sub = subLine({ key: `ss${group[0]}-${ri}`, done, feel: first.feel, note: first.note, noun: rd.kind === 'drop' ? 'Drop' : 'Tour', fem: false,
+        feelAttrs: `data-act="ssfeel" data-r="${ri}"`, noteAttrs: `data-change="ssnote" data-r="${ri}" aria-label="Note du ${tour}"`,
+        okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="ss${group[0]}-${ri}"`,
+        extra: dropOk && rd.kind === 'work' ? `<button class="btn sm ghost drop-btn" data-act="ssdrop" data-r="${ri}">+ Drop set</button>` : '' });
+    }
+    return `<div class="set-wrap ${rd.kind === 'warm' ? 'warm' : ''} ${rd.kind === 'drop' ? 'drop' : ''}"><div class="set ss-row ${done ? 'done' : ''}" style="--m:${its.length}"><span class="n">${lab}</span>${cells}${btn}</div>${sub}</div>`;
   }).join('');
   const heads = its.map((it, m) => {
     const ex = state.exercises.get(it.exerciseId);
-    const lt = lastTime(state.sessions, it.exerciseId, s.id, 'B');
+    const ltL = lastTime(state.sessions, it.exerciseId, s.id, it.uni ? 'L' : 'B');
+    const ltR = it.uni ? lastTime(state.sessions, it.exerciseId, s.id, 'R') : null;
+    const ltTxt = it.uni
+      ? (ltL || ltR ? `Dernière fois : G ${ltL ? `${fmtKg(ltL.top.w)} × ${ltL.top.r}` : '–'} · D ${ltR ? `${fmtKg(ltR.top.w)} × ${ltR.top.r}` : '–'}` : 'Première fois')
+      : (ltL ? `Dernière fois : ${fmtKg(ltL.top.w)} × ${ltL.top.r}` : 'Première fois');
     return `<div class="ss-head"><button class="imgbtn" data-act="sszoom" data-m="${m}">${exVis(ex, 'ss-img', 'sm')}</button>
-      <div><span class="sstag">${labs[group[m]]}</span> <strong>${esc(it.name)}</strong></div>
-      <span class="small muted">${lt ? `Dernière fois : ${fmtKg(lt.top.w)} × ${lt.top.r}` : 'Première fois'}</span>
+      <div><span class="sstag">${labs[group[m]]}</span> <strong>${esc(it.name)}</strong>${it.uni ? ' <span class="v-chip uni">Unilatéral</span>' : ''}</div>
+      <span class="small muted">${ltTxt}</span>
       <button class="btn sm ghost" data-act="ssswap" data-m="${m}">⇄ Remplacer</button></div>`;
   }).join('');
   const cues = its.map((it) => [it, cueShow(state.exercises.get(it.exerciseId))]).filter(([, c]) => c);
-  const lastW = works.map((w) => w[w.length - 1]);
-  const canDel = nR > 1 && lastW.every((z) => !z || !z.done);
+  const lastSlots = slots.map((sl) => sl[sl.length - 1]);
+  const canDel = nR > 1 && its.every((it, m) => { const ks = lastSlots[m]; return !ks || ks.every((k) => k == null || !it.sets[k].done); });
   const after = group[group.length - 1] + 1;
   const nav = navHandlers(s, group);
-  const forRound = (el) => rounds[+el.dataset.r].cells.filter(Boolean).map(setOf);
+  const forRound = (el) => rounds[+el.dataset.r].cells.map(setOf);
   render(`${sessionTop(s, group).replace('<span class="small muted">superset</span>', `<span class="small muted">${doneN}/${nR} tours</span>`)}
     <section class="card exo ss">
       <p class="ssline"><span class="sstag">Superset</span> enchaîne les ${its.length} exercices sans repos, repos après chaque tour</p>
@@ -866,15 +912,40 @@ function viewSuperset(s, group) {
       motivationPop({ name: its.map((it) => it.name).join(' + '), bilan: `Superset : ${doneN} tour${doneN > 1 ? 's' : ''}`, next: s.items[after]?.name });
     },
     ssin: (el) => { s.items[+el.dataset.x].sets[+el.dataset.k][el.dataset.f] = el.value; saveActive(); },
-    ssok: (el) => validateRound(rounds[+el.dataset.r].cells.filter(Boolean)),
-    ssundo: (el) => { for (const st of forRound(el)) { st.done = false; delete st.pr; delete st.at; } saveActive(); keepScroll(viewSession); },
+    ssok: (el) => validateRound(rounds[+el.dataset.r].cells),
+    ssundo: (el) => { for (const st of forRound(el)) { st.done = false; delete st.pr; delete st.at; if (st.skip) { st.w = ''; st.r = ''; delete st.skip; } } saveActive(); keepScroll(viewSession); },
     ssnote: (el) => { const v = el.value.trim(); for (const st of forRound(el)) st.note = v; saveActive(); },
     subedit: (el) => { state.ui.editSub = el.dataset.key; keepScroll(viewSession); app.querySelector('.sub-edit input')?.focus(); },
     subok: () => { const f = app.querySelector('.sub-edit input'); f?.blur(); state.ui.editSub = null; keepScroll(viewSession); },
     ssfeel: (el) => { const v = +el.dataset.v; const sets = forRound(el); const on = sets[0].feel !== v; for (const st of sets) { if (on) st.feel = v; else delete st.feel; } saveActive(); keepScroll(viewSession); },
+    ssdrop: async (el) => { if (await addDrop(rounds[+el.dataset.r].cells)) keepScroll(viewSession); },
+    ssdrem: (el) => {
+      // Indices décroissants par exercice : chaque retrait ne décale pas les suivants.
+      for (const [x, k] of [...rounds[+el.dataset.r].cells].sort((a, b) => a[0] - b[0] || b[1] - a[1])) s.items[x].sets.splice(k, 1);
+      saveActive(); keepScroll(viewSession);
+    },
     ssdelwarm: () => { for (const it of its) it.sets = it.sets.filter((z) => z.warm !== true || z.done); saveActive(); keepScroll(viewSession); },
-    ssadd: () => { for (const it of its) { const l = it.sets.filter((z) => !z.warm).pop(); it.sets.push({ w: l?.w ?? '', r: l?.r ?? '', done: false }); } saveActive(); keepScroll(viewSession); },
-    ssdel: () => { for (const it of its) { const w = it.sets.filter((z) => !z.warm); if (w.length > 1 && !w[w.length - 1].done) it.sets.splice(it.sets.lastIndexOf(w[w.length - 1]), 1); } saveActive(); keepScroll(viewSession); },
+    ssadd: () => {
+      for (const it of its) {
+        for (const side of it.uni ? ['L', 'R'] : [null]) {
+          const l = it.sets.filter((z) => !z.warm && !z.drop && (!side || (z.side || 'L') === side)).pop();
+          const ok = l && !l.skip;
+          it.sets.push({ w: ok ? l.w : '', r: ok ? l.r : '', done: false, ...(side ? { side } : {}) });
+        }
+      }
+      saveActive(); keepScroll(viewSession);
+    },
+    ssdel: () => {
+      its.forEach((it, m) => {
+        const ks = lastSlots[m];
+        if (slots[m].length > 1 && ks && ks.every((k) => k == null || !it.sets[k].done)) {
+          // Retire aussi les drop sets éventuels collés à ces séries.
+          const all = ks.filter((k) => k != null).flatMap((k) => [k, ...dropsAfter(it, k)]);
+          for (const k of all.sort((a, b) => b - a)) it.sets.splice(k, 1);
+        }
+      });
+      saveActive(); keepScroll(viewSession);
+    },
     rest: async (el) => {
       last.restSec = readRest(el); saveActive();
       const ex = state.exercises.get(last.exerciseId);
@@ -900,7 +971,8 @@ function viewUni(s, i, group) {
   const it = s.items[i];
   const ex = state.exercises.get(it.exerciseId);
   const Ls = [], Rs = [];
-  it.sets.forEach((z, k) => { if (!z.warm) (z.side === 'R' ? Rs : Ls).push(k); });
+  // Drop sets hors paires : chacun s'affiche sur sa propre ligne, sous la série qu'il prolonge.
+  it.sets.forEach((z, k) => { if (!z.warm && !z.drop) (z.side === 'R' ? Rs : Ls).push(k); });
   const pairs = Array.from({ length: Math.max(Ls.length, Rs.length) }, (_, p) => [Ls[p] ?? null, Rs[p] ?? null]);
   const pairDone = (pr) => pr.every((k) => k == null || it.sets[k].done);
   const cur = pairs.findIndex((pr) => !pairDone(pr));
@@ -919,15 +991,37 @@ function viewUni(s, i, group) {
     if (p === cur) return `<div class="v-in"><input type="text" inputmode="decimal" value="${fmtW(st.w)}" data-input="setval" data-k="${k}" data-f="w" aria-label="Poids ${lab}" placeholder="kg"><span aria-hidden="true">×</span><input type="text" inputmode="numeric" value="${esc(st.r)}" data-input="setval" data-k="${k}" data-f="r" aria-label="Répétitions ${lab}" placeholder="reps"></div>`;
     return `<div class="v-cell fut">${st.w !== '' ? fmtW(st.w) : '–'} × ${st.r !== '' ? esc(st.r) : '–'}</div>`;
   };
+  // Ligne de drop set (un côté ou les deux), validée par son propre bouton, sans repos avant.
+  const dCell = (k, side) => {
+    if (k == null) return '<div class="v-cell fut">–</div>';
+    const st = it.sets[k];
+    if (st.done) return st.skip ? '<div class="v-cell fut">non fait</div>' : `<div class="v-cell">${fmtKg(st.w)} × ${st.r}</div>`;
+    const lab = `drop set ${side === 'L' ? 'gauche' : 'droite'}`;
+    return `<div class="v-in"><input type="text" inputmode="decimal" value="${fmtW(st.w)}" data-input="setval" data-k="${k}" data-f="w" aria-label="Poids ${lab}" placeholder="kg"><span aria-hidden="true">×</span><input type="text" inputmode="numeric" value="${esc(st.r)}" data-input="setval" data-k="${k}" data-f="r" aria-label="Répétitions ${lab}" placeholder="reps"></div>`;
+  };
+  const dropRow = (dp, p) => {
+    const ks = dp.filter((k) => k != null);
+    const done = ks.every((k) => it.sets[k].done);
+    const slow = ks.some((k) => it.sets[k].slow);
+    const circle = done ? `<button class="v-cir done" data-act="udundo" data-ks="${ks.join(',')}" aria-label="Annuler le drop set de la série ${p + 1}">↘</button>`
+      : '<span class="v-cir cur">↘</span>';
+    const sub = done ? '' : `<div class="set-sub drop-hint small"><span class="grow">${slow ? '1 rép lente (3 s descente, 3 s montée), puis jusqu\'à l\'échec' : 'Drop set : enchaîne sans repos'}</span>
+      <span class="warm-acts"><button class="btn sm ghost" data-act="udrem" data-ks="${ks.join(',')}">Retirer</button><button class="btn sm ok" data-act="udok" data-ks="${ks.join(',')}">✓ Valider</button></span></div>`;
+    return `<div class="set-wrap drop"><div class="v-grow">${circle}${dCell(dp[0], 'L')}${dCell(dp[1], 'R')}</div>${sub}</div>`;
+  };
   const rows = pairs.map((pr, p) => {
     const done = pairDone(pr);
     const circle = done ? `<button class="v-cir done" data-act="uundo" data-p="${p}" aria-label="Annuler la série ${p + 1}">${SVG_CHECK}</button>`
       : `<span class="v-cir ${p === cur ? 'cur' : ''}">${p + 1}</span>`;
     const a = it.sets[pr[0] ?? pr[1]];
+    const dl = dropsAfter(it, pr[0]), dr = dropsAfter(it, pr[1]);
+    const drops = Array.from({ length: Math.max(dl.length, dr.length) }, (_, j) => [dl[j] ?? null, dr[j] ?? null]);
+    const dropOk = pr.some((k) => k != null && canDrop(it, k)) && !drops.length;
     const sub = subLine({ key: `u${i}-${p}`, done, feel: a.feel, note: a.note, noun: 'Série', fem: true,
       feelAttrs: `data-act="ufeel" data-p="${p}"`, noteAttrs: `data-change="unote" data-p="${p}" aria-label="Note série ${p + 1}"`,
-      okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="u${i}-${p}"` });
-    return `<div class="set-wrap"><div class="v-grow ${p === cur ? 'cur' : ''}">${circle}${cell(pr[0], p, 'L')}${cell(pr[1], p, 'R')}</div>${sub}</div>`;
+      okAttrs: 'data-act="subok"', editAttrs: `data-act="subedit" data-key="u${i}-${p}"`,
+      extra: dropOk ? `<button class="btn sm ghost drop-btn" data-act="udrop" data-p="${p}">+ Drop set</button>` : '' });
+    return `<div class="set-wrap"><div class="v-grow ${p === cur ? 'cur' : ''}">${circle}${cell(pr[0], p, 'L')}${cell(pr[1], p, 'R')}</div>${sub}</div>${drops.map((dp) => dropRow(dp, p)).join('')}`;
   }).join('');
   // Échauffement : une case par côté (ancien échauffement sans côté = gauche). Hors records et hors volume.
   const wks = [it.sets.findIndex((z) => z.warm && z.side !== 'R'), it.sets.findIndex((z) => z.warm && z.side === 'R')].map((k) => (k < 0 ? null : k));
@@ -992,6 +1086,10 @@ function viewUni(s, i, group) {
     ...nav,
     setval: (el) => { it.sets[+el.dataset.k][el.dataset.f] = el.value; saveActive(); },
     upair: () => validatePair(i, pairs[cur]),
+    udrop: async (el) => { if (await addDrop(pairs[+el.dataset.p].filter((k) => k != null).map((k) => [i, k]))) keepScroll(viewSession); },
+    udok: (el) => validatePair(i, el.dataset.ks.split(',').map(Number)),
+    udrem: (el) => { for (const k of el.dataset.ks.split(',').map(Number).sort((a, b) => b - a)) it.sets.splice(k, 1); saveActive(); keepScroll(viewSession); },
+    udundo: (el) => { for (const k of el.dataset.ks.split(',').map(Number)) { const st = it.sets[k]; st.done = false; delete st.pr; delete st.at; if (st.skip) { st.w = ''; st.r = ''; delete st.skip; } } saveActive(); keepScroll(viewSession); },
     wpair: () => validatePair(i, wks),
     wundo: () => { for (const k of wks) if (k != null) { const st = it.sets[k]; st.done = false; delete st.pr; delete st.at; if (st.skip) { st.w = ''; st.r = ''; delete st.skip; } } saveActive(); keepScroll(viewSession); },
     addwarm: () => { if (addWarmup(it)) { saveActive(); keepScroll(viewSession); } else toast('Saisis d’abord la charge gauche de la 1re série : l’échauffement en est calculé.'); },
@@ -1031,17 +1129,13 @@ async function validatePair(i, ks) {
   const todo = ks.filter((k) => k != null && !it.sets[k].done);
   if (!todo.length) return;
   // Côté laissé vide (blessure, rééducation) : accepté si l'autre côté est saisi. Série « sautée », hors stats.
-  const empty = (st) => (st.w === '' || parseNum(st.w) === 0) && (st.r === '' || parseNum(st.r) === 0);
-  const real = todo.filter((k) => !empty(it.sets[k]));
+  const real = todo.filter((k) => !emptySet(it.sets[k]));
   if (!real.length) { toast('Saisis au moins un côté'); return; }
   for (const k of real) if (!checkSet(it.sets[k])) return;
   const prs = [];
   for (const k of todo) {
     if (!real.includes(k)) {
-      Object.assign(it.sets[k], { w: 0, r: 0, done: true, skip: true, pr: [], at: Date.now() });
-      // Côté sauté : la série suivante de ce côté part vide (pas de charge proposée).
-      const nx = it.sets[k + 2];
-      if (!it.sets[k].warm && nx && !nx.done && !nx.warm && nx.side === it.sets[k].side) { nx.w = ''; nx.r = ''; }
+      skipSet(it, k);
       continue;
     }
     const st = commitSet(i, k);
@@ -1114,9 +1208,83 @@ function commitSet(i, k) {
   const prev = bestOf(previousSetsFor(state.sessions, s, it.exerciseId, st));
   st.w = w; st.r = r; st.done = true; st.at = Date.now();
   st.pr = st.warm ? [] : detectPR(prev, st); // l'échauffement ne compte jamais comme record
-  const nx = it.uni ? it.sets[k + 2] : it.sets[k + 1];
-  if (!st.warm && nx && !nx.done && nx.w === '' && nx.r === '') { nx.w = w; nx.r = r; }
+  // Préremplissage de la série suivante (même côté en unilatéral). Un drop set ne préremplit rien (charge réduite).
+  const nx = st.warm || st.drop ? null : nextWorkSet(it, k);
+  if (nx && !nx.done && nx.w === '' && nx.r === '') { nx.w = w; nx.r = r; }
   return st;
+}
+
+const emptySet = (st) => (st.w === '' || parseNum(st.w) === 0) && (st.r === '' || parseNum(st.r) === 0);
+
+/** Côté non fait (unilatéral) : série « sautée », hors stats ; la série suivante de ce côté part vide. */
+function skipSet(it, k) {
+  Object.assign(it.sets[k], { w: 0, r: 0, done: true, skip: true, pr: [], at: Date.now() });
+  const nx = it.sets[k].warm || it.sets[k].drop ? null : nextWorkSet(it, k);
+  if (nx && !nx.done) { nx.w = ''; nx.r = ''; }
+}
+
+/** Prochaine série de travail après l'indice k (hors échauffement et drop sets ; même côté en unilatéral). */
+function nextWorkSet(it, k) {
+  const side = it.sets[k]?.side || 'L';
+  for (let j = k + 1; j < it.sets.length; j++) {
+    const z = it.sets[j];
+    if (z.warm || z.drop || (it.uni && (z.side || 'L') !== side)) continue;
+    return z;
+  }
+  return null;
+}
+
+/** Indices des drop sets qui suivent directement la série k (une chaîne de drops reste collée à sa série). */
+function dropsAfter(it, k) {
+  const out = [];
+  if (k == null) return out;
+  for (let j = k + 1; it.sets[j]?.drop; j++) out.push(j);
+  return out;
+}
+
+/** Une série peut recevoir un drop set : validée, réelle (ni échauffement ni côté sauté), pas déjà suivie d'un drop. */
+function canDrop(it, k) {
+  const z = it?.sets[k];
+  return !!z && z.done && !z.warm && !z.skip && !it.sets[k + 1]?.drop;
+}
+
+/**
+ * Ajoute un drop set (ou « 1 rép lente + échec ») après chacune des séries données ([x, k]).
+ * Utilisé par les trois écrans de séance et par l'écran de repos. Renvoie true si une ligne a été ajoutée.
+ */
+async function addDrop(cells) {
+  const s = state.active;
+  if (!s) return false;
+  let list = cells.filter(([x, k]) => canDrop(s.items[x], k));
+  if (!list.length) return false;
+  const xs = [...new Set(list.map(([x]) => x))];
+  if (xs.length > 1) {
+    const pick = await modal('<h3>Drop set sur quel exercice ?</h3>',
+      [...xs.map((x) => ({ label: s.items[x].name, value: String(x) })), { label: 'Tous', value: 'all' }, { label: 'Annuler', value: null, cls: 'ghost' }]);
+    if (!pick) return false;
+    if (pick !== 'all') list = list.filter(([x]) => x === +pick);
+  }
+  const src = s.items[list[0][0]].sets[list[0][1]];
+  const v = await modal(`<h3>Prolonger la série</h3><p class="muted small">${list.length === 1 ? `${fmtKg(src.w)} kg × ${src.r}. ` : ''}La ligne ajoutée suit la série, sans repos.</p>`,
+    [{ label: 'Drop set (−20 %)', value: 'drop', cls: 'primary' }, { label: '1 rép lente + échec (−30 %)', value: 'slow' }, { label: 'Annuler', value: null, cls: 'ghost' }]);
+  if (!v) return false;
+  // Par exercice, indices décroissants : une insertion ne décale pas les séries encore à traiter.
+  const ws = [];
+  for (const [x, k] of [...list].sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
+    const it = s.items[x];
+    const z = it.sets[k];
+    const step = isPair(it.exerciseId) ? 1 : 2.5;
+    const w = Math.max(0, Math.round((Number(z.w) || 0) * (v === 'slow' ? 0.7 : 0.8) / step) * step);
+    it.sets.splice(k + 1, 0, { w, r: '', done: false, drop: true, ...(z.side ? { side: z.side } : {}), ...(v === 'slow' ? { slow: true } : {}) });
+    ws.push(w);
+  }
+  state.ui.lastSet = null; // les indices ont bougé
+  // Drop set = on enchaîne sans repos : le repos en cours s'arrête.
+  if (s.timer) { timer.stop(); timerEl.classList.remove('ended'); state.ui.timerMin = false; s.timer = null; renderTimer(); }
+  await saveActive(true);
+  const one = ws.length === 1 ? `${fmtKg(ws[0])} kg` : '';
+  toast(v === 'slow' ? `${one ? `${one} : ` : ''}1 rép lente, puis jusqu'à l'échec` : `Drop set${one ? ` à ${one}` : ' ajouté'}, enchaîne sans repos`);
+  return true;
 }
 
 async function validateSet(i, k) {
@@ -1143,9 +1311,14 @@ async function validateRound(cells) {
   const s = state.active;
   const todo = cells.filter(([x, k]) => !s.items[x].sets[k].done);
   if (!todo.length) return;
-  for (const [x, k] of todo) if (!checkSet(s.items[x].sets[k])) return;
+  // Unilatéral dans un superset : un côté laissé vide est « non fait » si l'autre côté du même exercice est saisi.
+  const skip = todo.filter(([x, k]) => s.items[x].uni && emptySet(s.items[x].sets[k])
+    && todo.some(([x2, k2]) => x2 === x && k2 !== k && !emptySet(s.items[x2].sets[k2])));
+  const real = todo.filter((c) => !skip.includes(c));
+  for (const [x, k] of real) if (!checkSet(s.items[x].sets[k])) return;
   const prs = [];
-  for (const [x, k] of todo) { const st = commitSet(x, k); if (st.pr.length) prs.push([s.items[x].name, st]); }
+  for (const [x, k] of skip) skipSet(s.items[x], k);
+  for (const [x, k] of real) { const st = commitSet(x, k); if (st.pr.length) prs.push([s.items[x].name, st]); }
   const warm = todo.every(([x, k]) => s.items[x].sets[k].warm);
   state.ui.lastSet = warm ? null : todo;
   const group = supersetGroup(s.items, todo[0][0]);
@@ -1246,6 +1419,14 @@ timerEl.addEventListener('click', (e) => {
     if (on && v === 4) state.ui.restAnim = 'epuise';
     if (location.hash === '#/session') keepScroll(viewSession);
   }
+  if (a === 'drop' && state.active && state.ui.lastSet) {
+    // Drop set depuis l'écran de repos : la série vient d'être validée, on enchaîne sans repos.
+    addDrop(state.ui.lastSet).then((ok) => {
+      if (!ok) return;
+      if (location.hash === '#/session') keepScroll(viewSession); else go('#/session');
+    });
+    return;
+  }
   if (a === 'min') state.ui.timerMin = true;
   if (a === 'max') state.ui.timerMin = false;
   if (a === 'finish') { state.ui.timerMin = true; if (state.active) finishSession(); }
@@ -1276,12 +1457,14 @@ function nextSetLabel() {
     const it = s.items[x];
     const k = it.sets.findIndex((z) => !z.done);
     if (k < 0) continue;
+    if (it.sets[k].drop) return `Ensuite : ${it.name}, drop set`;
     const g = supersetGroup(s.items, x);
     if (g.length > 1 && !it.sets[k].warm) {
-      const w = it.sets.filter((z) => !z.warm);
-      return `Ensuite : superset, tour ${w.indexOf(it.sets[k]) + 1} / ${w.length}`;
+      const w = it.sets.filter((z) => !z.warm && !z.drop && (!it.uni || (z.side || 'L') === 'L'));
+      const ref = it.uni ? w.filter((z) => it.sets.indexOf(z) <= k).length : w.indexOf(it.sets[k]) + 1;
+      return `Ensuite : superset, tour ${Math.max(1, ref)} / ${w.length}`;
     }
-    if (it.uni && !it.sets[k].warm) { const w = it.sets.filter((z) => !z.warm); return `Ensuite : ${it.name}, série ${Math.floor(w.indexOf(it.sets[k]) / 2) + 1} / ${Math.ceil(w.length / 2)}`; }
+    if (it.uni && !it.sets[k].warm) { const w = it.sets.filter((z) => !z.warm && !z.drop); return `Ensuite : ${it.name}, série ${Math.floor(w.indexOf(it.sets[k]) / 2) + 1} / ${Math.ceil(w.length / 2)}`; }
     if (it.sets[k].warm) return `Ensuite : ${it.name}, échauffement`;
     const work = it.sets.filter((z) => !z.warm);
     return `Ensuite : ${it.name}, série ${work.indexOf(it.sets[k]) + 1} / ${work.length}`;
@@ -1299,6 +1482,7 @@ function renderTimer() {
       <div class="t-label">Repos</div><div class="t-next"></div><div class="t-spr"></div>
       <div class="t-ring"><svg viewBox="0 0 280 280" aria-hidden="true"><circle class="track" cx="140" cy="140" r="124"/><circle class="prog" cx="140" cy="140" r="124" stroke-dasharray="${RING_C.toFixed(1)}"/></svg><div class="t-digits"></div></div>
       <div class="t-feel"></div>
+      <button class="btn t-drop" data-t="drop">+ Drop set sur cette série</button>
       <p class="t-tip"></p>
       <div class="t-btns t-adj"><button class="btn soft" data-t="minus">−15 s</button><button class="btn soft" data-t="plus">+15 s</button></div>
       <button class="btn primary t-nextex" data-t="nextex"></button>
@@ -1330,6 +1514,11 @@ function renderTimer() {
   const fh = cur ? `<span class="small muted">Ressenti ${ls.length > 1 ? 'du tour' : 'de la série'}</span>${feelRow(cur.feel, 'data-t="feel"')}` : '';
   const fe = timerEl.querySelector('.t-feel');
   if (fe.dataset.h !== fh) { fe.dataset.h = fh; fe.innerHTML = fh; }
+  // « + Drop set » toujours visible pendant le repos qui suit une série (ou un tour) qui peut en recevoir un.
+  const dropOk = show && !ended && ls && state.active && ls.some(([x, k]) => canDrop(state.active.items[x], k));
+  const db2 = timerEl.querySelector('.t-drop');
+  db2.style.display = dropOk ? '' : 'none';
+  if (dropOk) db2.textContent = new Set(ls.map(([x]) => x)).size > 1 ? '+ Drop set sur ce tour' : '+ Drop set sur cette série';
   if (mini && location.hash !== '#/session') timerEl.querySelector('.t-mini').dataset.t = 'goto';
   else timerEl.querySelector('.t-mini').dataset.t = 'max';
 }

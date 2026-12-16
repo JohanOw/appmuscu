@@ -3,12 +3,21 @@
 /* ---------- Son (Web Audio) ---------- */
 let ctx;
 
-/** À appeler lors d'un appui utilisateur : iOS n'autorise le son qu'après un geste. */
+/**
+ * Session audio "ambient" : les bips se mélangent à la musique (Spotify, Apple Music) au lieu de la couper.
+ * Contrepartie : le bouton silencieux de l'iPhone coupe aussi les bips.
+ * "transient" (avant la 2.5.1) coupait la musique depuis iOS 27.2 (constat du 15/12).
+ */
+function setAmbientSession() {
+  const s = typeof navigator !== 'undefined' && navigator.audioSession;
+  if (!s || s.type === 'ambient') return;
+  try { s.type = 'ambient'; } catch { try { s.type = 'auto'; } catch { /* non supporté */ } }
+}
+setAmbientSession(); // dès le chargement, avant tout son ou vidéo
+
+/** À appeler lors d'un appui sur un bouton de séance : iOS n'autorise le son qu'après un geste. */
 export function unlockAudio() {
-  try {
-    // iOS 17+ : session "transient" = son court qui se mélange à la musique (à vérifier sur iPhone).
-    if (navigator.audioSession && navigator.audioSession.type !== 'transient') navigator.audioSession.type = 'transient';
-  } catch { /* non supporté */ }
+  setAmbientSession();
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   // iOS : après un appel, une autre appli audio ou une mise en veille, le contexte peut rester « interrupted » ou « closed ».
@@ -22,11 +31,11 @@ export function unlockAudio() {
   src.buffer = b; src.connect(ctx.destination); src.start(0);
 }
 
-// Chaque appui sur l'écran garde le son prêt (pas seulement les boutons de séance).
-if (typeof document !== 'undefined') ['pointerdown', 'touchend'].forEach((t) => document.addEventListener(t, () => { if (!ctx || ctx.state !== 'running') unlockAudio(); }, { capture: true, passive: true }));
+// Plus de déblocage à chaque appui sur l'écran (v2.4.1) : sur iOS 27.2 il reprenait la main sur la musique.
+// Le son est débloqué par les boutons de séance (démarrer, valider une série) et « Écouter » des Réglages.
 
 /** État du son pour les Réglages. */
-export const audioState = () => (!ctx ? 'pas encore activé (touche l’écran)' : ctx.state === 'running' ? 'prêt' : `bloqué (${ctx.state})`);
+export const audioState = () => (!ctx ? 'pas encore activé (valide une série)' : ctx.state === 'running' ? 'prêt' : `bloqué (${ctx.state})`);
 
 function tone(freq, start, dur, vol = 0.35, type = 'sine') {
   const o = ctx.createOscillator();

@@ -116,6 +116,8 @@ export const FIXED_BUGS = [
   { t: 1795357249607, v: '2.4.0' }, // dégressif / drop set
   { t: 1796217747539, v: '2.5.0' }, // modifier une séance passée (+ ÷ 2 avant une date)
   { t: 1795872015061, v: '2.5.0' }, // respiration dans les consignes
+  { t: 1796831750832, v: '2.5.2' }, // drop set introuvable (unilatéral, superset, repos)
+  { t: 1796831760414, v: '2.5.2' }, // superset avec unilatéral : gauche et droite dans le même tour
 ];
 
 /** Sépare le carnet en entrées gardées et entrées corrigées (copies, liste d'entrée non modifiée). */
