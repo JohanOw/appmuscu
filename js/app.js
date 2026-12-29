@@ -3,17 +3,18 @@ import * as db from './db.js';
 import { artKey, artSrc, decorOf, fitOf, glowLayer, muscleMap, videoOf } from './exart.js';
 import { planHipThrust, missingDefaults, HT_FLAG, HT_BACKUP, translateCues, purgeFixedBugs, planPairs, PAIR_FLAG, planMuscles, MUSCLES_FLAG, planRenames, NAMES_FLAG } from './migrate.js';
 import { DEFAULT_EXERCISES, DEFAULT_WORKOUTS, DEFAULT_REST_SEC, NEW_DEFAULTS_V23, NEW_DEFAULTS_V24 } from './defaults.js';
-import { epley, countSets, bestOf, detectPR, previousSetsFor, lastTime, sessionStats, exerciseSeries, nextWorkout, parseNum, formatDuration, fmtKg, round1, suggestNext, trainedDays, warmupWeight, supersetGroup, supersetLabels, removeItemAt, moveItem, weekStreak, weekStart, setPairIds, isPair, loadFactor } from './stats.js';
+import { epley, countSets, bestOf, setRecords, previousSetsFor, lastTime, recentBest, sessionStats, exerciseSeries, parseNum, formatDuration, fmtKg, round1, suggestNext, trainedDays, warmupWeight, supersetGroup, supersetLabels, removeItemAt, moveItem, weekStreak, weekStart, setPairIds, isPair, loadFactor } from './stats.js';
 import { sprite, mascotPop, motivationPop, showSplash, showFinale, sessionKind, FLAME } from './mascot.js';
 import { DEFAULT_CUES } from './cues.js';
 import { RestTimer, unlockAudio, beepEnd, beepRecord, beepExercise, beepFinish, REST_SOUNDS, setSoundPrefs, previewRest, audioState, keepScreenOn, wakeLockSupported, screenLocked, lastWakeError, fmtClock } from './timer.js';
 import { buildBackupFile, shareOrDownload, readBackup, restoreBackup } from './backup.js';
-import { blockAt, rightTarget, targetLine, leftRef, breathLine, planRecovery, RECOVERY_FLAG, PAIN_ZONES, fmtPain, painReport, recomputePRs, halveBefore } from './recovery.js';
+import { blockAt, blockPct, rightTarget, targetLine, leftRef, rightTooHeavy, normalName, DEFAULT_PCT, breathLine, planRecovery, RECOVERY_FLAG, PAIN_ZONES, fmtPain, painReport, recomputePRs, halveBefore } from './recovery.js';
 import * as sync from './sync.js';
 import { lineChart } from './charts.js';
-import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, weightEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
+import { pickWorkout, plateau, monthSummary, recordLevel } from './v26.js';
+import { quoteOfDay, weekProgress, MOODS, moodLabel, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, restTip, sessionEquivalent, fmtT, GROUPS, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail } from './v23.js';
 
-export const APP_VERSION = '2.5.3';
+export const APP_VERSION = '2.6.0';
 
 /* ---------- État en mémoire ---------- */
 const state = {
@@ -136,6 +137,7 @@ async function boot() {
   await migratePairs();
   await migrateMuscles();
   await migrateRecovery();
+  await migrateV26();
   await migrateNames();
   await migrateNotes();
   // Repos en cours, ou terminé appli fermée depuis moins de 30 min : l'écran « C'est parti » s'affiche.
@@ -155,7 +157,28 @@ async function boot() {
   if (state.splash) showSplash({ line: state.active ? "Ta séance t'attend, on reprend ?" : splashLine() });
   registerSW();
   // Rattrape un envoi raté (pas de réseau, appli fermée trop vite).
-  sync.pushNow().catch(() => {});
+  pushSafe().catch(() => {});
+}
+
+/**
+ * Envoi GitHub avec question à l'utilisateur si l'envoi écraserait une sauvegarde différente ou plus fournie.
+ * Jamais de question en pleine séance ni appli masquée ; « Plus tard » : reposée au prochain lancement.
+ */
+let conflictAsked = false;
+async function pushSafe(opts = {}) {
+  try { return await sync.pushNow(opts); } catch (e) {
+    const busy = document.visibilityState === 'hidden' || document.getElementById('modal').classList.contains('show');
+    if (!e.conflict || busy || (!opts.force && (conflictAsked || state.active))) throw e;
+    conflictAsked = true;
+    const { remoteN, remoteAt, localN } = e.conflict;
+    const n = (x) => `<strong>${x} séance${x > 1 ? 's' : ''}</strong>`;
+    const choice = await modal(`<h3>Deux sauvegardes différentes</h3><p>Ce téléphone : ${n(localN)}.<br>GitHub : ${n(remoteN)}${remoteAt ? `, envoyée le ${new Date(remoteAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}.</p>
+      <p>Rien n'a été écrasé. Laquelle garder ?</p><p class="muted small">Garder le téléphone : la version GitHub reste dans son historique. Garder GitHub : les données de ce téléphone sont remplacées, sans copie.</p>`,
+      [{ label: 'Plus tard', value: null }, { label: 'Garder GitHub', value: 'pull', cls: remoteN > localN ? 'primary' : '' }, { label: 'Garder le téléphone', value: 'push', cls: remoteN > localN ? '' : 'primary' }]);
+    if (choice === 'push') { const r = await sync.pushNow({ overwrite: true }); toast('Sauvegarde du téléphone envoyée'); return r; }
+    if (choice === 'pull') { await restoreFromGitHub(); go('#/'); return 'pulled'; }
+    throw e;
+  }
 }
 
 /** Bulle de l'écran d'ouverture : jours depuis la dernière séance, sinon message standard. */
@@ -185,6 +208,8 @@ async function reload() {
   state.body = Array.isArray(body) ? body : [];
   state.sound = { rest: 'classic', fx: true, ...(sound || {}) };
   setSoundPrefs(state.sound);
+  state.recoveryPct = (await db.kvGet('recoveryPct')) || 0; // 0 : pourcentage du bloc
+  await loadTokenDays();
   state.goal = Number.isInteger(goal) && goal >= 1 && goal <= 7 ? goal : 3; // objectif de séances par semaine
 }
 
@@ -242,6 +267,14 @@ async function migrateMuscles() {
   if (await db.kvGet(MUSCLES_FLAG)) return;
   for (const e of planMuscles([...state.exercises.values()])) { await db.put('exercises', e); state.exercises.set(e.id, e); }
   await db.kvSet(MUSCLES_FLAG, true);
+}
+
+/** v2.6 (une seule fois) : cible droite à 70 %, records recalculés avec les nouvelles règles. */
+async function migrateV26() {
+  if (await db.kvGet('v26')) return;
+  if (!state.recoveryPct) { state.recoveryPct = DEFAULT_PCT; await db.kvSet('recoveryPct', DEFAULT_PCT); }
+  await saveRecomputedPRs(); // la première séance d'un exercice et le côté droit en récup ne comptent plus
+  await db.kvSet('v26', Date.now());
 }
 
 /**
@@ -381,13 +414,14 @@ const promptBox = (text, value = '') => modal(`<p>${text}</p><input class="field
 /* ---------- Entraînement (accueil + gestion des séances) ---------- */
 function viewHome() {
   const ws = workoutsSorted();
-  const next = nextWorkout(ws, state.sessions);
+  const pick = pickWorkout(ws, state.sessions, musclesById());
+  const next = pick?.workout;
   const last = [...state.sessions].filter((s) => s.end).sort((a, b) => b.start - a.start)[0];
   const lastOf = (wid) => state.sessions.filter((s) => s.end && s.workoutId === wid).sort((a, b) => b.start - a.start)[0];
   // Carte du jour : décor Muscle Beach + mini-Johan dans le mouvement de la séance, nom en néon (contenu v2.3).
   // Citation du jour à droite du titre, dans la carte (place libre).
   const qd = quoteOfDay();
-  const quoteIn = `<figure class="v-quote in"><blockquote>« ${esc(qd.text)} »</blockquote><figcaption>${esc(qd.author)}</figcaption></figure>`;
+  const quoteIn = `<figure class="v-quote in"><blockquote>«&nbsp;${esc(qd.text)}&nbsp;»</blockquote><figcaption>${esc(qd.author)}</figcaption></figure>`;
   const hero = (eyebrow, name, sub, btn) => {
     const k = sessionKind(name);
     return `<section class="card hero" style="--k:${k.color}"><div class="scene k-${k.icon}" aria-hidden="true"><div class="scene-spr">${sprite(k.icon, 104)}</div></div><div class="body">
@@ -400,13 +434,13 @@ function viewHome() {
   } else if (next) {
     const lw = lastOf(next.id);
     const n = next.items.length;
-    top = hero('Séance du jour', next.name, `${n} exercice${n > 1 ? 's' : ''}${lw ? ` · dernière fois ${dayLong(lw.start)}` : ''}`,
+    top = hero('Séance du jour', next.name, `${n} exercice${n > 1 ? 's' : ''}${lw ? ` · dernière fois ${dayLong(lw.start)}${pick.rested ? ' · muscles reposés' : ''}` : ''}`,
       `<button class="v-grad v-start" data-act="start" data-id="${esc(next.id)}">Commencer</button>`);
   } else {
     top = `<section class="card empty">${sprite('hausse', 72)}<p>Aucune séance. Crée ta première séance ci-dessous.</p></section>`;
   }
   const q = quoteOfDay();
-  const quote = `<figure class="v-quote"><blockquote>« ${esc(q.text)} »</blockquote><figcaption>${esc(q.author)} · ${esc(q.source)}</figcaption></figure>`;
+  const quote = `<figure class="v-quote"><blockquote>«&nbsp;${esc(q.text)}&nbsp;»</blockquote><figcaption>${esc(q.author)} · ${esc(q.source)}</figcaption></figure>`;
   // Objectif de la semaine (lundi à dimanche).
   const wp = weekProgress(state.sessions);
   const left = state.goal - wp.count;
@@ -432,15 +466,16 @@ function viewHome() {
   }
   const rows = ws.map((w) => `<li class="wk" style="--k:${sessionKind(w.name).color}">
       <span class="wk-ico" aria-hidden="true">${sprite(sessionKind(w.name).icon, 46)}</span>
-      <a class="grow" href="#/workout/${esc(w.id)}"><strong>${esc(w.name)}</strong><div class="muted small">${w.items.length} exercice${w.items.length > 1 ? 's' : ''} · Cliquer pour modifier</div></a>
+      <a class="grow" href="#/workout/${esc(w.id)}"><strong>${esc(w.name)}</strong><div class="muted small">${w.items.length} exercice${w.items.length > 1 ? 's' : ''}</div></a>
       ${state.active ? '' : `<button class="btn outline" data-act="start" data-id="${esc(w.id)}">Démarrer</button>`}</li>`).join('');
   render(`<header class="top"><h1>Entraînement</h1><a class="gear" href="#/settings" aria-label="Réglages">${GEAR}</a></header>
+    ${tokenWarn()}
     ${top}
     ${next || state.active ? '' : quote}
     ${state.sessions.some((x) => x.end) ? goalCard + feat : ''}
-    <h3 class="sec">Mes séances</h3><ul class="list card">${rows || '<li class="muted">Aucune séance</li>'}</ul>
+    <h3 class="sec">Mes séances</h3>${ws.length ? '<p class="muted small sec-hint">Touche un nom pour modifier la séance.</p>' : ''}<ul class="list card">${rows || '<li class="muted">Aucune séance</li>'}</ul>
     <div class="row gap"><button class="btn grow" data-act="new">+ Nouvelle séance</button>${ws.length > 1 ? '<a class="btn ghost" href="#/workouts">Changer l\'ordre</a>' : ''}</div>
-    ${last ? `<p class="muted small center">Dernière séance : ${esc(last.workoutName)}, ${fmtDay(last.start)} · <a href="#/recap/${esc(last.id)}">voir le récap</a></p>` : ''}`, {
+    ${last ? `<p class="muted small center">Dernière séance : ${esc(last.workoutName)}, ${fmtDay(last.start)} <br><a class="recap-link" href="#/recap/${esc(last.id)}">Voir le récap</a></p>` : ''}`, {
     resume: () => go('#/session'),
     start: (el) => moodSheet(el.dataset.id),
     new: newWorkout,
@@ -499,11 +534,11 @@ async function startSession(workoutId, mood) {
     }),
   };
   if (mood) state.active.mood = mood;
-  // v2.5 : séance récup, côté droit prérempli avec la cible du bloc quand il est vide.
+  // v2.6 : séance récup, côté droit toujours réglé sur la cible du jour (jamais la charge, plus lourde, de la dernière fois).
   if (w.recovery) {
     state.active.recovery = true;
-    for (const it of state.active.items) if (it.uni) applyRightTarget(it, state.active, true);
-  }
+    for (const it of state.active.items) if (it.uni) applyRightTarget(it, state.active);
+  } else if (w.wasRecovery) state.active.bothSides = true; // ex-séance récup : suggestion des deux côtés
   state.ui.exIndex = 0;
   await saveActive(true);
   go('#/session');
@@ -513,9 +548,9 @@ async function startSession(workoutId, mood) {
 function rightPlan(it, s) {
   const block = blockAt(Date.now());
   const left = leftRef(it.sets, lastTime(state.sessions, it.exerciseId, s?.id, 'L'));
-  const w = rightTarget({ leftW: left, block, pair: isPair(it.exerciseId) });
+  const w = rightTarget({ leftW: left, block, pair: isPair(it.exerciseId), pct: state.recoveryPct });
   const r = parseInt(String(block.reps).split('-').pop(), 10);
-  return { block, w, r };
+  return { block, w, r, left };
 }
 
 /** Remplit les séries droites non faites avec la cible (onlyEmpty : seulement les cases vides). Renvoie false sans charge gauche. */
@@ -696,7 +731,8 @@ function viewSession() {
   const ex = state.exercises.get(it.exerciseId);
   const lt = lastTime(state.sessions, it.exerciseId, s.id, 'B');
   const best = bestOf(previousSetsFor(state.sessions, null, it.exerciseId, null, 'B'));
-  const sug = suggestForMood(lt, it.planned || it.sets.length, s.mood);
+  const sug = suggestForMood(lt, it.planned || it.sets.length, s.mood, 2.5, recentBest(state.sessions, it.exerciseId, s.id, 'B'));
+  const plat = plateau(state.sessions, it.exerciseId, 'B');
   const rest = it.restSec || s.restSec || state.restSec;
   // Séries de travail : hors échauffement et hors drop sets (un drop set prolonge la série qui le précède).
   const work = it.sets.filter((z) => !z.warm && !z.drop);
@@ -736,7 +772,8 @@ function viewSession() {
       ${it.opt || it.hint ? `<p class="muted small">${[it.opt ? 'Optionnel' : '', esc(it.hint || '')].filter(Boolean).join(' · ')}</p>` : ''}
       <div class="rest-line"><span class="grow rest-lbl"><span aria-hidden="true">⏱</span> Repos pour cet exercice</span>${restPicker(rest, 'rest')}</div>
       <p class="last">${lt ? `La dernière fois : <strong>${fmtKg(lt.top.w)} kg × ${lt.top.r}</strong> <span class="muted small">(${fmtDay(lt.date)} · ${lt.sets.map((z) => `${fmtKg(z.w)}×${z.r}`).join(', ')})</span>` : '<span class="muted">Première fois sur cet exercice</span>'}</p>
-      ${sug && anyUndone ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>` : ''}
+      ${sug && anyUndone ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>${sugBasis(sug)}` : ''}
+      ${anyUndone ? plateauHtml(plat) : ''}
       ${best.count ? `<p class="muted small">Record : ${fmtKg(best.maxW)} kg · 1RM estimé ${fmtKg(round1(best.maxE1rm))} kg</p>` : ''}
       ${cueShow(ex) && !hasArt(ex) ? `<p class="cue-neon">${cueHtml(cueShow(ex))}</p>` : ''}<p>${cueBtn(it.exerciseId, !!cue)}</p>
       <div class="sets">${rows}</div>
@@ -770,6 +807,7 @@ function viewSession() {
     delset: () => { it.sets.pop(); saveActive(); keepScroll(viewSession); },
     addwarm: () => { if (addWarmup(it)) { saveActive(); keepScroll(viewSession); } else toast('Saisis d\'abord la charge de la 1re série : l\'échauffement en est calculé.'); },
     delwarm: () => { it.sets = it.sets.filter((z) => !z.warm); saveActive(); keepScroll(viewSession); },
+    lighten: () => { for (const z of it.sets) if (!z.done && !z.warm && !z.drop) z.w = plat.light; saveActive(); keepScroll(viewSession); toast(`Séance allégée : ${fmtKg(plat.light)} kg`); },
     applysug: () => { for (const z of it.sets) if (!z.done && !z.warm && !z.drop) { z.w = sug.w; z.r = sug.r; } saveActive(); keepScroll(viewSession); toast(`Séries réglées sur ${sugTxt}`); },
     rest: async (el) => {
       it.restSec = readRest(el); saveActive();
@@ -978,7 +1016,12 @@ function viewUni(s, i, group) {
   const cur = pairs.findIndex((pr) => !pairDone(pr));
   const ltL = lastTime(state.sessions, it.exerciseId, s.id, 'L');
   const ltR = lastTime(state.sessions, it.exerciseId, s.id, 'R');
-  const sug = suggestForMood(ltL, pairs.length, s.mood);
+  const sug = suggestForMood(ltL, pairs.length, s.mood, 2.5, recentBest(state.sessions, it.exerciseId, s.id, 'L'));
+  const plat = plateau(state.sessions, it.exerciseId, 'L');
+  // Ancienne séance récup repassée en normal : suggestion à droite aussi, jamais au-dessus de la gauche.
+  let sugR = s.bothSides ? suggestForMood(ltR, pairs.length, s.mood, 2.5, recentBest(state.sessions, it.exerciseId, s.id, 'R')) : null;
+  if (sugR && sug && sugR.w > sug.w) sugR = { ...sugR, w: sug.w, up: false };
+  const sugRTxt = sugR ? (sugR.w ? `${fmtKg(sugR.w)} kg × ${sugR.r}` : `${sugR.r} reps`) : '';
   const sugTxt = sug ? (sug.w ? `${fmtKg(sug.w)} kg × ${sug.r}` : `${sug.r} reps`) : '';
   const rest = it.restSec || s.restSec || state.restSec;
   const n = s.items.length;
@@ -1055,6 +1098,20 @@ function viewUni(s, i, group) {
   const nav = navHandlers(s, group);
   const pDone = pairs.filter(pairDone).length;
   const rp = s.recovery ? rightPlan(it, s) : null;
+  // Charge droite au-dessus de la cible : prévenir sans bloquer (série en cours).
+  const rightWarn = () => {
+    const st = rp && cur >= 0 && pairs[cur][1] != null ? it.sets[pairs[cur][1]] : null;
+    if (!st || st.done) return '';
+    const p = rightPlan(it, s);
+    return rightTooHeavy({ rightW: parseNum(st.w), leftW: p.left, block: p.block, pair: isPair(it.exerciseId), pct: state.recoveryPct })
+      ? `Droite à ${fmtKg(parseNum(st.w))} kg : au-dessus de ta cible du jour (${fmtKg(p.w)} kg).` : '';
+  };
+  const setPct = async (d) => {
+    const cur0 = blockPct(rp.block, state.recoveryPct);
+    state.recoveryPct = Math.min(100, Math.max(20, d > 0 ? Math.floor(cur0 / 5) * 5 + 5 : Math.ceil(cur0 / 5) * 5 - 5));
+    await db.kvSet('recoveryPct', state.recoveryPct);
+    applyRightTarget(it, s); saveActive(); keepScroll(viewSession);
+  };
   render(`${sessionTop(s, group).replace('<span class="small muted"></span>', `<span class="small muted">${pDone}/${pairs.length} séries</span>`)}
     <h1 class="v-h1">${esc(it.name)}</h1>
     <div class="v-chips"><span class="v-chip uni">Unilatéral</span>${it.opt ? '<span class="v-chip">Optionnel</span>' : ''}${s.recovery ? '<span class="v-chip">Récup</span>' : ''}${s.mood ? `<span class="v-chip">${esc(moodLabel(s.mood))}</span>` : ''}</div>
@@ -1063,14 +1120,18 @@ function viewUni(s, i, group) {
     <p class="v-cuebtn">${cueBtn(it.exerciseId, !!exCue(ex))}</p>
     <section class="card v-last">${ltL || ltR ? `<div class="v-eyebrow">La dernière fois</div>${lastLine(ltL, 'G')}${lastLine(ltR, 'D')}` : '<div class="v-sub">Première fois en unilatéral sur cet exercice.</div>'}
       ${it.hint ? `<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>${esc(it.hint)}</span></p>` : ''}
-      ${rp ? `<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>${esc(targetLine(rp.block, rp.w))}${rp.block.early ? ' (bloc 1 à partir du 7 décembre)' : ''}</span></p>
+      ${rp ? `<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>${esc(targetLine(rp.block, rp.w, state.recoveryPct))}${rp.block.early ? ' (bloc 1 à partir du 7 décembre)' : ''}</span></p>
       ${cur >= 0 ? `<button class="btn suggest" data-act="applyright"><span>${rp.w > 0 ? `Droite : ${fmtKg(rp.w)} kg × ${rp.r}` : 'Droite : calculer depuis le gauche'}</span><span class="small">Appliquer</span></button>` : ''}`
-      : '<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>Gauche : suggestion de progression. Droite : charge libre, pas de suggestion (rééducation).</span></p>'}
-      ${sug && cur >= 0 ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Gauche aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>` : ''}
+      : s.bothSides ? '' : '<p class="v-info"><span class="v-i" aria-hidden="true">i</span><span>Gauche : suggestion de progression. Droite : charge libre, pas de suggestion (rééducation).</span></p>'}
+      ${rp ? `<div class="row small pct-row"><span class="grow">Côté droit, en % du gauche</span><div class="stepper"><button class="btn icon" data-act="pctm" aria-label="Baisser le pourcentage">−</button><span>${fmtKg(blockPct(rp.block, state.recoveryPct))} %</span><button class="btn icon" data-act="pctp" aria-label="Augmenter le pourcentage">+</button></div></div>` : ''}
+      ${sug && cur >= 0 ? `<button class="btn suggest" data-act="applysug"><span>${sug.up ? '↗' : sug.down ? '↘' : '='} Gauche aujourd'hui : ${sugTxt}</span><span class="small">Appliquer</span></button>${sugBasis(sug)}` : ''}
+      ${cur >= 0 ? plateauHtml(plat) : ''}
+      ${sugR && cur >= 0 ? `<button class="btn suggest" data-act="applysugr"><span>${sugR.up ? '↗' : sugR.down ? '↘' : '='} Droite aujourd'hui : ${sugRTxt}</span><span class="small">Appliquer</span></button>` : ''}
     </section>
     <section class="card v-uni">
       <div class="v-grid-h"><span>Série</span><span>Gauche</span><span>Droite</span></div>
       ${warmRow}${rows}
+      <p class="small warn-txt" id="rwarn" role="status" ${rightWarn() ? '' : 'hidden'}>${rightWarn()}</p>
       ${cur >= 0 ? `<button class="v-grad v-big" data-act="upair">Valider la série ${cur + 1}</button>` : '<p class="v-sub center">Toutes les séries sont faites.</p>'}
       <div class="row gap"><button class="btn" data-act="uadd">+ Série</button>
         ${!ws && !anyDone ? '<button class="btn ghost" data-act="addwarm">+ Échauffement</button>' : ''}
@@ -1084,7 +1145,14 @@ function viewUni(s, i, group) {
       <div class="v-bal-f"><span class="grow">${skipSide} non faite aujourd'hui : pas de calcul d'équilibre.</span></div></section>` : ''}
     ${i < n - 1 ? '<div class="row gap"><span class="grow"></span><button class="btn primary next" data-act="nextex">Exercice suivant →</button></div>' : ''}`, {
     ...nav,
-    setval: (el) => { it.sets[+el.dataset.k][el.dataset.f] = el.value; saveActive(); },
+    setval: (el) => {
+      it.sets[+el.dataset.k][el.dataset.f] = el.value; saveActive();
+      const box = document.getElementById('rwarn'), t = rightWarn();
+      if (box) { box.textContent = t; box.hidden = !t; }
+    },
+    pctm: () => setPct(-1),
+    pctp: () => setPct(1),
+    applysugr: () => { for (const z of it.sets) if (!z.done && !z.warm && z.side === 'R') { z.w = sugR.w; z.r = sugR.r; } saveActive(); keepScroll(viewSession); toast(`Côté droit réglé sur ${sugRTxt}`); },
     upair: () => validatePair(i, pairs[cur]),
     udrop: async (el) => { if (await addDrop(pairs[+el.dataset.p].filter((k) => k != null).map((k) => [i, k]))) keepScroll(viewSession); },
     udok: (el) => validatePair(i, el.dataset.ks.split(',').map(Number)),
@@ -1104,6 +1172,11 @@ function viewUni(s, i, group) {
       saveActive(); keepScroll(viewSession);
     },
     udel: () => { const ks = lastPair.filter((k) => k != null).sort((a, b) => b - a); for (const k of ks) it.sets.splice(k, 1); saveActive(); keepScroll(viewSession); },
+    lighten: () => {
+      for (const z of it.sets) if (!z.done && !z.warm && !z.drop && z.side !== 'R') z.w = plat.light;
+      if (s.recovery) applyRightTarget(it, s); // la cible droite suit la charge gauche allégée
+      saveActive(); keepScroll(viewSession); toast(`Gauche allégée : ${fmtKg(plat.light)} kg`);
+    },
     applysug: () => { for (const z of it.sets) if (!z.done && !z.warm && z.side !== 'R') { z.w = sug.w; z.r = sug.r; } saveActive(); keepScroll(viewSession); toast(`Côté gauche réglé sur ${sugTxt}`); },
     applyright: () => {
       // Recalculé au moment de l'appui : la charge gauche vient peut-être d'être saisie.
@@ -1149,7 +1222,8 @@ async function validatePair(i, ks) {
   await saveActive(true);
   if (location.hash === '#/session') keepScroll(viewSession);
   if (finished && i < s.items.length - 1) toast(`${it.name} terminé. Suivant : ${s.items[i + 1].name}`, 3500);
-  if (prs.length) celebrate(`${it.name} (${prs[0].side === 'R' ? 'droite' : 'gauche'})`, prs[0]);
+  const top = prs.find((z) => recordLevel(z.pr) === 'big') || prs[0];
+  if (top) celebrate(`${it.name} (${top.side === 'R' ? 'droite' : 'gauche'})`, top);
   else if (finished) beepExercise();
 }
 
@@ -1187,11 +1261,19 @@ async function swapExercise(i) {
   viewSession();
 }
 
+/** Plateau : aucun progrès sur les 3 dernières séances. Propose une séance allégée ou une variante. */
+const plateauHtml = (p) => (p ? `<div class="v-info plateau"><span class="v-i" aria-hidden="true">i</span><div><p>Plateau : ta meilleure série (${p.w ? `${fmtKg(p.w)} kg × ${p.r}` : `${p.r} reps`}) n'a pas été battue depuis ${p.weeks} semaines. Essaie une séance allégée, ou une variante.</p>
+  <div class="row gap">${p.light ? `<button class="btn sm" data-act="lighten">Alléger : ${fmtKg(p.light)} kg</button>` : ''}<button class="btn sm ghost" data-act="swap">Choisir une variante</button></div></div></div>` : '');
+
+/** D'où vient la suggestion quand ce n'est pas la dernière séance. */
+const sugBasis = (sug) => (sug?.ref ? `<p class="muted small sug-basis">D'après ta meilleure séance récente (${fmtDay(sug.ref)}).</p>` : '');
+
 function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
 
-/** Contrôle la saisie d'une série (poids vide = 0). Affiche le message d'erreur et renvoie false si invalide. */
+/** Contrôle la saisie d'une série (poids vide refusé : il deviendrait 0 kg). Affiche le message d'erreur et renvoie false si invalide. */
 function checkSet(st) {
-  const w = st.w === '' ? 0 : parseNum(st.w);
+  if (String(st.w ?? '').trim() === '') { toast('Indique le poids (0 si poids du corps)'); return false; }
+  const w = parseNum(st.w);
   const r = parseNum(st.r);
   if (!Number.isFinite(w) || w < 0) { toast('Poids invalide'); return false; }
   if (!Number.isFinite(r) || r <= 0 || !Number.isInteger(r)) { toast('Nombre de répétitions invalide'); return false; }
@@ -1203,11 +1285,10 @@ function commitSet(i, k) {
   const s = state.active;
   const it = s.items[i];
   const st = it.sets[k];
-  const w = st.w === '' ? 0 : parseNum(st.w);
+  const w = parseNum(st.w);
   const r = parseNum(st.r);
-  const prev = bestOf(previousSetsFor(state.sessions, s, it.exerciseId, st));
   st.w = w; st.r = r; st.done = true; st.at = Date.now();
-  st.pr = st.warm ? [] : detectPR(prev, st); // l'échauffement ne compte jamais comme record
+  st.pr = setRecords(state.sessions, s, it.exerciseId, st);
   // Préremplissage de la série suivante (même côté en unilatéral). Un drop set ne préremplit rien (charge réduite).
   const nx = st.warm || st.drop ? null : nextWorkSet(it, k);
   if (nx && !nx.done && nx.w === '' && nx.r === '') { nx.w = w; nx.r = r; }
@@ -1331,14 +1412,16 @@ async function validateRound(cells) {
   if (location.hash === '#/session') keepScroll(viewSession);
   const after = group[group.length - 1] + 1;
   if (finished && after < s.items.length) toast(`Superset terminé. Suivant : ${s.items[after].name}`, 3500);
-  if (prs.length) celebrate(prs[0][0], prs[0][1]);
+  const top = prs.find((p) => recordLevel(p[1].pr) === 'big') || prs[0];
+  if (top) celebrate(top[0], top[1]);
   else if (finished && !warm) beepExercise();
 }
 
 function celebrate(name, st) {
-  beepRecord();
+  const big = recordLevel(st.pr) === 'big';
+  if (big) beepRecord(); else beepExercise();
   const labels = { charge: 'charge max', '1rm': '1RM estimé', reps: 'répétitions' };
-  mascotPop({ anim: 'record', h: 150, cls: 'rec', confetti: true, ms: 3800, title: `${FLAME} Nouveau record ! ${FLAME}`,
+  mascotPop({ anim: 'record', h: big ? 150 : 90, cls: big ? 'rec' : 'rec mini', confetti: big, ms: big ? 3800 : 1800, title: big ? `${FLAME} Nouvelle charge max ! ${FLAME}` : 'Petit record !',
     html: `<p><strong>${esc(name)}</strong></p><p>${fmtKg(st.w)} kg × ${st.r} ${st.w > 0 ? `· 1RM est. ${fmtKg(round1(epley(st.w, st.r)))} kg` : ''}</p>
     <p class="muted small">${st.pr.map((p) => labels[p]).join(' + ')}</p>` });
 }
@@ -1530,10 +1613,10 @@ function viewRecap(id) {
   if (!s) { location.replace('#/'); return; }
   const st = sessionStats(s);
   const vol = st.volume >= 1000 ? `${fmtT(st.volume)} t` : `${fmtKg(st.volume)} kg`;
-  const eq = weightEquivalent(st.volume);
   const today = new Date(s.start).toDateString() === new Date().toDateString();
   const ended = state.sessions.filter((x) => x.end);
   const before = ended.filter((x) => x.start < s.start);
+  const eq = sessionEquivalent([...before].sort((a, b) => a.start - b.start).concat(s).map((x) => sessionStats(x).volume));
   // Succès : seulement pour la séance la plus récente (sinon les paliers ont déjà été vus).
   const latest = !ended.some((x) => x.id !== s.id && x.start > s.start);
   const unlocked = latest ? newlyUnlocked(ended, s.id, { goal: state.goal }) : [];
@@ -1548,7 +1631,7 @@ function viewRecap(id) {
       <div><span>Volume</span><b>${vol}</b></div>
     </div>
     ${eq ? `<section class="v-idea"><div class="v-idea-t">Pour te donner une idée</div>
-      <div class="v-idea-m">Tu as soulevé l'équivalent ${eq.a.startsWith('un') ? `d'${esc(eq.a)}` : `de ${esc(eq.a)}`}.</div>
+      <div class="v-idea-m">Tu as soulevé l'équivalent ${esc(eq.text)}.</div>
       <div class="v-idea-s">${fmtT(st.volume)} t ${today ? 'aujourd\'hui' : 'ce jour-là'} · ${esc(eq.d)}</div></section>` : ''}
     ${recs ? `<h3 class="sec">${FLAME} Records battus</h3><ul class="list card">${recs}</ul>` : ''}
     ${unlocked.map((u) => `<section class="card v-ach"><div class="v-badge big">${TROPHY}</div><div class="grow"><div class="v-eyebrow">Succès débloqué</div><div class="v-ach-n">${esc(u.name)} · palier ${u.tier}</div><div class="v-sub">${esc(u.desc)}</div></div></section>`).join('')}
@@ -1582,7 +1665,7 @@ function viewRecap(id) {
     },
     del: async () => {
       if (!(await confirmBox('Supprimer définitivement cette séance de l\'historique ?', 'Supprimer', 'danger'))) return;
-      await db.del('sessions', s.id);
+      await dropSession(s.id);
       state.sessions = state.sessions.filter((x) => x.id !== s.id);
       toast('Séance supprimée');
       go('#/progress');
@@ -1592,7 +1675,7 @@ function viewRecap(id) {
       if (!it) return;
       const last = s.items.length === 1;
       if (!(await confirmBox(last ? `Retirer « ${esc(it.name)} » ? C’est le dernier exercice : la séance entière sera supprimée.` : `Retirer « ${esc(it.name)} » de cette séance ?`, 'Retirer', 'danger'))) return;
-      if (last) { await db.del('sessions', s.id); state.sessions = state.sessions.filter((x) => x.id !== s.id); toast('Séance supprimée'); go('#/progress'); return; }
+      if (last) { await dropSession(s.id); state.sessions = state.sessions.filter((x) => x.id !== s.id); toast('Séance supprimée'); go('#/progress'); return; }
       s.items.splice(+el.dataset.k, 1);
       await db.put('sessions', s);
       toast('Exercice retiré');
@@ -1662,7 +1745,8 @@ function viewRecap(id) {
     const eb = document.getElementById('expBtn');
     if (eb) eb.hidden = false;
     if (line) line.textContent = 'Envoi sur GitHub…';
-    pushP = sync.pushNow().then(() => {
+    pushP = pushSafe().then((r) => {
+      if (r === 'pulled') return true;
       if (line?.isConnected) line.textContent = `Sauvegardé sur GitHub ✓ (${cfg.owner}/${cfg.repo})`;
       else toast('Séance sauvegardée sur GitHub ✓');
       return true;
@@ -1685,6 +1769,9 @@ function painCard(s) {
     <button class="btn primary" data-act="savepain">${s.pain ? 'Mettre à jour le ressenti' : 'Enregistrer le ressenti'}</button>
     ${s.pain ? '<p class="muted small">Enregistré ✓ · retrouvé dans Progrès › Calendrier › Bilan kiné.</p>' : ''}</section>`;
 }
+
+/** Suppression voulue d'une séance : le prochain envoi GitHub a le droit d'en contenir moins. */
+async function dropSession(id) { await db.del('sessions', id); await sync.acceptFewer(); }
 
 /** Recalcule les records de tout l'historique après une correction, enregistre les séances touchées. */
 async function saveRecomputedPRs() {
@@ -1720,7 +1807,7 @@ function viewWorkouts() {
       <a class="grow" href="#/workout/${esc(w.id)}"><strong>${esc(w.name)}</strong><div class="muted small">${w.items.map((i) => esc(exName(i.exerciseId))).join(' · ') || 'Vide'}</div></a>
       <button class="btn icon" data-act="up" data-k="${k}" ${k === 0 ? 'disabled' : ''} aria-label="Monter">↑</button>
       <button class="btn icon" data-act="down" data-k="${k}" ${k === ws.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button></li>`).join('')}</ul>
-    <p class="muted small">L'ordre sert à proposer la « séance du jour » : après Push vient Pull, etc.</p>
+    <p class="muted small">L'ordre de la liste sur l'accueil. La « séance du jour » est choisie d'après tes 3 dernières semaines et les muscles les plus reposés.</p>
     <button class="btn primary big" data-act="new">+ Nouvelle séance</button>`, {
     up: (el) => swapOrder(ws, +el.dataset.k, -1),
     down: (el) => swapOrder(ws, +el.dataset.k, 1),
@@ -1745,7 +1832,7 @@ function viewWorkoutEdit(id) {
     <section class="card"><label class="small muted">Nom de la séance</label><input class="field" type="text" value="${esc(w.name)}" data-change="name"></section>
     <ul class="list card">${w.items.map((it, k) => {
       const ex = state.exercises.get(it.exerciseId);
-      return `<li class="row ex-row">${img(ex, 'thumb')}
+      return `<li class="row ex-row we-row">${img(ex, 'thumb')}
         <a class="grow" href="#/exercise/${esc(it.exerciseId)}"><strong>${esc(exName(it.exerciseId))}</strong><div class="muted small">${esc(ex?.muscles || '')}</div></a>
         <div class="stepper"><button class="btn icon" data-act="sm" data-k="${k}">−</button><span>${it.sets}<small> séries</small></span><button class="btn icon" data-act="sp" data-k="${k}">+</button></div>
         <div class="col"><button class="btn icon sm" data-act="up" data-k="${k}" ${k === 0 ? 'disabled' : ''} aria-label="Monter">↑</button><button class="btn icon sm" data-act="down" data-k="${k}" ${k === w.items.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button></div>
@@ -1755,7 +1842,17 @@ function viewWorkoutEdit(id) {
     }).join('') || '<li class="muted">Aucun exercice pour l\'instant.</li>'}</ul>
     <p class="muted small">Superset : les exercices liés s'enchaînent sans repos, le repos vient après le dernier du groupe.</p>
     <button class="btn primary big" data-act="add">+ Ajouter un exercice</button>
+    ${w.recovery || w.wasRecovery ? `<button class="btn big" data-act="recup">${w.recovery ? 'Passer en séance normale' : 'Repasser en séance récup'}</button>
+    <p class="muted small">${w.recovery ? 'Fin de la rééducation : plus de cible en % à droite, suggestions et records des deux côtés.' : 'Le côté droit reprend une cible en % du gauche.'}</p>` : ''}
     ${dangerBtn('delw', 'Supprimer cette séance')}`, {
+    recup: async () => {
+      if (w.recovery) {
+        if (!(await confirmBox('Passer en séance normale ? Les exercices restent en unilatéral, sans limite de charge à droite. À faire avec le feu vert de ton kiné. Tu peux revenir en arrière.', 'Passer en normal'))) return;
+        w.recupName = w.name; w.recovery = false; w.wasRecovery = true;
+        w.name = normalName(w.name, state.workouts.filter((x) => x.id !== w.id).map((x) => x.name));
+      } else { w.recovery = true; w.wasRecovery = false; if (w.recupName) w.name = w.recupName; }
+      await save(); toast(w.recovery ? 'Séance récup' : 'Séance normale'); keepScroll(() => viewWorkoutEdit(id));
+    },
     name: async (el) => { w.name = el.value.trim() || w.name; await save(); toast('Nom enregistré'); },
     sm: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.max(1, it.sets - 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
     sp: async (el) => { const it = w.items[+el.dataset.k]; it.sets = Math.min(10, it.sets + 1); delete it.scheme; await save(); keepScroll(() => viewWorkoutEdit(id)); },
@@ -1919,7 +2016,7 @@ async function purgeHistory(id) {
   for (const x of state.sessions.filter((z) => z.end && z.items.some((it) => it.exerciseId === id))) {
     x.items = x.items.filter((it) => it.exerciseId !== id);
     if (x.items.length) await db.put('sessions', x);
-    else { await db.del('sessions', x.id); state.sessions = state.sessions.filter((z) => z.id !== x.id); }
+    else { await dropSession(x.id); state.sessions = state.sessions.filter((z) => z.id !== x.id); }
   }
 }
 
@@ -1953,6 +2050,16 @@ function calendarHtml() {
       <strong>${title}</strong><button class="btn icon sm" data-act="calnext" aria-label="Mois suivant" ${state.ui.calOffset >= 0 ? 'disabled' : ''}>›</button></div>
     <div class="cal">${cells}</div>
     <p class="muted small cal-foot">${nSess} séance${nSess > 1 ? 's' : ''} ce mois-ci · ${nOn} jour${nOn > 1 ? 's' : ''} d'entraînement</p></section>`;
+}
+
+/** Bilan du mois affiché dans le calendrier, comparé au mois précédent. */
+function monthHtml() {
+  const m = monthSummary(state.sessions, state.ui.calOffset);
+  if (!m.n) return '';
+  const cmp = (a, b, unit = '') => (b == null ? '' : `<span class="muted small">avant : ${b}${unit}</span>`);
+  return `<section class="card month"><strong>${state.ui.calOffset ? 'Bilan du mois' : 'Bilan du mois en cours'}</strong>
+    <div class="stats"><div><b>${m.n}</b><span>séance${m.n > 1 ? 's' : ''}</span>${cmp(m.n, m.prev?.n)}</div><div><b>${fmtT(m.volume)} t</b><span>soulevées</span>${cmp(0, m.prev ? fmtT(m.prev.volume) : null, ' t')}</div><div><b>${m.records}</b><span>record${m.records > 1 ? 's' : ''}</span></div></div>
+    ${m.best ? `<p class="small">Plus belle progression : <strong>${esc(m.best.name)}</strong>${m.best.side ? ' (gauche)' : ''}, +${m.best.pct} % de 1RM estimé</p>` : ''}</section>`;
 }
 
 /** Courbe de volume par type de séance et écart avec la séance précédente du même type. */
@@ -1995,7 +2102,7 @@ function viewProgress() {
   if (tab === 'calendrier') {
     const hist = [...done].sort((a, z) => z.start - a.start);
     const kine = done.some((x) => x.pain);
-    body = `${calendarHtml()}
+    body = `${calendarHtml()}${monthHtml()}
       ${kine ? `<button class="card row v-link" data-act="kine"><div class="grow"><strong>Bilan kiné</strong><div class="muted small">Ressenti du bras droit, séance par séance, à copier</div></div><span class="plus">›</span></button>` : ''}
       ${done.length ? `<h3 class="sec">Évolution par type de séance</h3>${sessionTypesHtml(done)}
       <p class="muted small">Pourcentage : volume (poids × reps) de la dernière séance comparé à la précédente du même type.</p>
@@ -2222,7 +2329,7 @@ function viewProgressExercise(id) {
         if (i >= 0) state.sessions[i] = c;
       }
       await saveRecomputedPRs();
-      sync.pushNow().catch(() => {});
+      pushSafe().catch(() => {});
       toast('Charges corrigées');
       keepScroll(() => viewProgressExercise(id));
     },
@@ -2330,9 +2437,10 @@ async function viewSettings() {
         if (!ok) return;
         timer.stop();
         await restoreBackup(data);
+        await sync.acceptFewer(); // restauration voulue : elle peut contenir moins de séances
         await reload();
         toast('Sauvegarde restaurée');
-        sync.pushNow().catch(() => {});
+        pushSafe().catch(() => {});
         go('#/');
       } catch (e) { modal(`<p>${esc(e.message)}</p>`, [{ label: 'OK', value: true }]); }
     },
@@ -2341,27 +2449,29 @@ async function viewSettings() {
       const tok = document.getElementById('syncTok').value;
       el.disabled = true; el.textContent = 'Connexion…';
       try {
-        const remote = await sync.connect(repo, tok);
+        const remote = await sync.connect(repo, tok, undefined, document.getElementById('syncExp').value || null);
         const remoteN = remote?.data.sessions.length || 0;
         const localN = state.sessions.length;
         if (!remoteN) {
-          await sync.pushNow({ force: true });
+          await sync.pushNow({ overwrite: true });
           toast('Connecté : sauvegarde envoyée sur GitHub');
         } else if (!localN) {
           await restoreFromGitHub();
         } else {
           const choice = await modal(`<p>Une sauvegarde existe déjà sur GitHub : ${remoteN} séance${remoteN > 1 ? 's' : ''}, du ${new Date(remote.data.exportedAt).toLocaleString('fr-FR')}. Ce téléphone en a ${localN}.</p><p>Laquelle garder ? L'autre reste récupérable dans l'historique GitHub.</p>`,
             [{ label: 'Annuler', value: null }, { label: 'Celle du téléphone', value: 'push' }, { label: 'Celle de GitHub', value: 'pull', cls: 'primary' }]);
-          if (choice === 'push') { await sync.pushNow({ force: true }); toast('Sauvegarde du téléphone envoyée'); }
+          if (choice === 'push') { await sync.pushNow({ overwrite: true }); toast('Sauvegarde du téléphone envoyée'); }
           else if (choice === 'pull') await restoreFromGitHub();
           else { await sync.disconnect(); toast('Connexion annulée'); }
         }
       } catch (e) { await modal(`<p>${esc(e.message)}</p>`, [{ label: 'OK', value: true }]); }
+      await loadTokenDays();
       if (location.hash === '#/settings') viewSettings();
     },
+    syncexp: async (el) => { if (!el.value) return; await sync.setTokenExp(el.value); await loadTokenDays(); viewSettings(); toast('Date d\'expiration enregistrée'); },
     syncnow: async (el) => {
       el.disabled = true; el.textContent = 'Envoi…';
-      try { await sync.pushNow({ force: true }); toast('Sauvegardé sur GitHub ✓'); } catch (e) { toast(e.message, 5000); }
+      try { if (await pushSafe({ force: true }) === 'pulled') return; toast('Sauvegardé sur GitHub ✓'); } catch (e) { toast(e.message, 5000); }
       viewSettings();
     },
     syncpull: async () => {
@@ -2371,6 +2481,7 @@ async function viewSettings() {
     syncoff: async () => {
       if (!(await confirmBox('Déconnecter ce téléphone ? Le jeton est effacé du téléphone. La sauvegarde sur GitHub reste intacte.', 'Déconnecter', 'danger'))) return;
       await sync.disconnect();
+      await loadTokenDays();
       toast('Synchro désactivée');
       viewSettings();
     },
@@ -2390,18 +2501,31 @@ async function viewSettings() {
   }
 }
 
+/** Jours restants avant l'expiration du jeton (null sans synchro), relus après chaque changement. */
+async function loadTokenDays() { state.tokenDays = sync.tokenDaysLeft(await sync.getConfig()); }
+/** Alerte affichée à partir d'un mois avant l'expiration (accueil et Réglages). */
+function tokenWarn() {
+  const d = state.tokenDays;
+  if (d == null || d > sync.TOKEN_WARN_DAYS) return '';
+  const when = d > 1 ? `expire dans ${d} jours` : d === 1 ? 'expire demain' : 'a sans doute expiré';
+  return `<p class="small warn-txt" role="status">Ton jeton GitHub ${when}. Crée-en un nouveau sur GitHub, puis dans Réglages : déconnecte et reconnecte la synchro. Sans lui, plus de sauvegarde automatique.</p>`;
+}
+
 /** Carte « Synchro GitHub » des Réglages : formulaire de connexion, ou état et actions. */
 function syncSectionHtml(cfg) {
   if (!cfg?.token) return `<section class="card sync">
     <p class="small">Sauvegarde automatique dans un dépôt GitHub <strong>privé</strong> : envoyée en fin de séance et quand tu quittes l'appli. Si le téléphone est effacé ou perdu, reconnecte-toi ici pour tout récupérer.</p>
     <input class="field" id="syncRepo" type="text" placeholder="pseudo/nom-du-depot" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
     <input class="field" id="syncTok" type="password" placeholder="Jeton github_pat_…" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <label class="row small"><span class="grow">Expiration du jeton</span><input class="field sync-exp" id="syncExp" type="date" value="${isoDay(Date.now() + 365 * 86400000)}"></label>
     <button class="btn primary big" data-act="syncconnect">Connecter</button>
     <p class="muted small">Le jeton reste sur ce téléphone : il n'est ni exporté ni envoyé ailleurs qu'à GitHub. Garde-le dans tes mots de passe pour pouvoir te reconnecter.</p></section>`;
   const when = (t) => new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   return `<section class="card sync">
     <p class="small">Connecté à <strong>${esc(cfg.owner)}/${esc(cfg.repo)}</strong>.</p>
     <p class="muted small">Dernier envoi : ${cfg.lastSync ? when(cfg.lastSync) : 'pas encore'}</p>
+    <label class="row small"><span class="grow">Expiration du jeton</span><input class="field sync-exp" type="date" value="${esc(sync.tokenExp(cfg))}" data-change="syncexp"></label>
+    ${tokenWarn()}
     ${cfg.lastError ? `<p class="small danger-text">Dernier échec (${when(cfg.lastErrorAt)}) : ${esc(cfg.lastError)}</p>` : ''}
     <button class="btn primary big" data-act="syncnow">Synchroniser maintenant</button>
     <button class="btn outline big" data-act="syncpull">Restaurer depuis GitHub</button>

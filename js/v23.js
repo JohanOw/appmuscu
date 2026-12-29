@@ -1,6 +1,6 @@
 // Calculs purs de la v2.3 (citation, objectif, exercice phare, équilibre, carte musculaire, succès).
 // Aucun accès au DOM ni à la base. Testés par tests/v23.test.mjs.
-import { epley, doneSets, countSets, weekStart, round1, suggestNext, bestOf, sessionVolume } from './stats.js';
+import { epley, doneSets, countSets, weekStart, round1, round2, suggestNext, bestOf, sessionVolume } from './stats.js';
 import { musclesOf } from './exart.js';
 
 const DAY = 864e5;
@@ -101,16 +101,20 @@ export const moodLabel = (id) => MOODS.find((m) => m.id === id)?.label || '';
  * v2.3.1 : une série ressentie « À bloc » (feel 4) la dernière fois l'emporte : charge légèrement baissée
  * (un cran de moins, mêmes reps ; au poids du corps, une rep de moins). down = true.
  */
-export function suggestForMood(last, plannedSets, mood, step = 2.5) {
-  const base = suggestNext(last, plannedSets, step);
+export function suggestForMood(last, plannedSets, mood, step = 2.5, ref = null) {
+  let base = suggestNext(last, plannedSets, step);
   if (!base) return null;
   if (last.sets.some((s) => s.feel === 4)) {
     const t = last.top;
-    return t.w === 0 ? { w: 0, r: Math.max(1, t.r - 1), up: false, down: true } : { w: Math.max(0, round1(t.w - step)), r: t.r, up: false, down: true };
+    return t.w === 0 ? { w: 0, r: Math.max(1, t.r - 1), up: false, down: true } : { w: Math.max(0, round2(t.w - step)), r: t.r, up: false, down: true };
   }
+  // v2.6 : dernière séance moins bonne que la meilleure récente (ref) : on vise cette dernière, pas une montée de plus.
+  const better = ref && ref.date !== last.date && !(mood === 'tired' || mood === 'sleep' || mood === 'pain')
+    && (ref.top.w > last.top.w || (ref.top.w === last.top.w && ref.top.r > last.top.r)) && !(base.up && (base.w > ref.top.w || (base.w === ref.top.w && base.r >= ref.top.r)));
+  if (better) base = { w: ref.top.w, r: ref.top.r, up: false, ref: ref.date };
   if (mood === 'top' && !base.up) {
-    const t = last.top;
-    return t.w === 0 ? { w: 0, r: t.r + 1, up: true } : { w: round1(t.w + step), r: t.r, up: true };
+    const t = better ? ref.top : last.top;
+    return t.w === 0 ? { w: 0, r: t.r + 1, up: true } : { w: round2(t.w + step), r: t.r, up: true };
   }
   if (mood === 'tired' || mood === 'sleep' || mood === 'pain') return { w: last.top.w, r: last.top.r, up: false };
   return base;
@@ -197,7 +201,7 @@ export function beforeBest(hist) {
   let p = null;
   for (const h of hist.slice(0, bi)) if (!p || better(h, p)) p = h;
   const b = hist[bi];
-  return { n: hist.length, first: hist[0]?.date ?? null, prev: p && b ? { date: p.date, w: p.w, r: p.r, dw: round1(b.w - p.w), dr: b.r - p.r } : null };
+  return { n: hist.length, first: hist[0]?.date ?? null, prev: p && b ? { date: p.date, w: p.w, r: p.r, dw: round2(b.w - p.w), dr: b.r - p.r } : null };
 }
 
 /** Points d'une polyligne SVG (w × h, marge 2 et 8 en haut) ; renvoie { points, end:[x,y] }. */
@@ -211,18 +215,18 @@ export function sparkPoints(vals, w = 96, h = 48) {
 
 // ---------- Volume : équivalences (valeurs au statut V de bank/contenu-motivation-v2.3.md) ----------
 export const WEIGHTS = [
-  { t: 0.18, a: 'un gorille', d: 'un gorille mâle pèse de 136 à 227 kg' },
-  { t: 0.55, a: 'un ours polaire', d: 'un ours polaire mâle pèse de 300 à 800 kg' },
-  { t: 0.88, a: 'une Smart fortwo', d: 'une Smart fortwo pèse environ 0,88 t à vide' },
-  { t: 1.15, a: 'une Renault Clio 5', d: 'une Clio 5 pèse environ 1,15 t à vide' },
-  { t: 1.19, a: 'une girafe', d: 'une girafe mâle pèse environ 1,19 t' },
-  { t: 1.48, a: 'un hippopotame', d: 'un hippopotame mâle pèse environ 1,48 t' },
-  { t: 2.15, a: 'un rhinocéros blanc', d: 'un rhinocéros blanc mâle pèse de 2 à 2,3 t' },
-  { t: 6, a: 'un éléphant d\'Afrique', d: 'un éléphant mâle adulte pèse environ 6 t' },
-  { t: 6.5, a: 'un tyrannosaure', d: 'un tyrannosaure adulte pesait de 5,4 à 8 t' },
-  { t: 19, a: 'un bus de 12 m', d: 'un bus Citaro de 12 m pèse 19 t en charge' },
-  { t: 36, a: 'un conteneur plein', d: 'un conteneur maritime de 6 m plein pèse jusqu\'à 36 t' },
-  { t: 44, a: 'un semi-remorque', d: 'un semi-remorque pèse au plus 44 t en France' },
+  { t: 0.18, a: 'un gorille', p: 'gorilles', d: 'un gorille mâle pèse de 136 à 227 kg' },
+  { t: 0.55, a: 'un ours polaire', p: 'ours polaires', d: 'un ours polaire mâle pèse de 300 à 800 kg' },
+  { t: 0.88, a: 'une Smart fortwo', p: 'Smart fortwo', d: 'une Smart fortwo pèse environ 0,88 t à vide' },
+  { t: 1.15, a: 'une Renault Clio 5', p: 'Renault Clio 5', d: 'une Clio 5 pèse environ 1,15 t à vide' },
+  { t: 1.19, a: 'une girafe', p: 'girafes', d: 'une girafe mâle pèse environ 1,19 t' },
+  { t: 1.48, a: 'un hippopotame', p: 'hippopotames', d: 'un hippopotame mâle pèse environ 1,48 t' },
+  { t: 2.15, a: 'un rhinocéros blanc', p: 'rhinocéros blancs', d: 'un rhinocéros blanc mâle pèse de 2 à 2,3 t' },
+  { t: 6, a: 'un éléphant d\'Afrique', p: 'éléphants d\'Afrique', d: 'un éléphant mâle adulte pèse environ 6 t' },
+  { t: 6.5, a: 'un tyrannosaure', p: 'tyrannosaures', d: 'un tyrannosaure adulte pesait de 5,4 à 8 t' },
+  { t: 19, a: 'un bus de 12 m', p: 'bus de 12 m', d: 'un bus Citaro de 12 m pèse 19 t en charge' },
+  { t: 36, a: 'un conteneur plein', p: 'conteneurs pleins', d: 'un conteneur maritime de 6 m plein pèse jusqu\'à 36 t' },
+  { t: 44, a: 'un semi-remorque', p: 'semi-remorques', d: 'un semi-remorque pèse au plus 44 t en France' },
   { t: 57, a: 'un char Leclerc', d: 'un char Leclerc pèse environ 57 t au combat' },
   { t: 110, a: 'une baleine bleue', d: 'une baleine bleue pèse environ 110 t' },
   { t: 225, a: 'la statue de la Liberté', d: 'la statue de la Liberté pèse environ 225 t' },
@@ -239,6 +243,28 @@ export function weightEquivalent(kg) {
   let best = null;
   for (const x of WEIGHTS) if (x.t <= t) best = x;
   return best;
+}
+
+/**
+ * Équivalence d'une séance, variée : parmi les repères qui tombent juste à 10 % près (« 8 hippopotames »),
+ * celui montré il y a le plus longtemps. Rejoué sur l'historique : le récap d'une séance reste stable.
+ * Renvoie { text, d } (text : « d'un éléphant », « de 8 girafes ») ou null.
+ */
+export function sessionEquivalent(volumes) {
+  const last = new Map();
+  let out = null;
+  volumes.forEach((kg, i) => {
+    const t = kg / 1000;
+    const fits = WEIGHTS.map((x) => ({ x, n: Math.round(t / x.t) }))
+      .filter(({ x, n }) => n >= 1 && n <= 25 && (n === 1 || x.p) && Math.abs(n * x.t - t) <= t * 0.1);
+    const seen = (f) => last.get(f.x.a) ?? -1;
+    // À égalité (jamais montrés) : le plus lourd d'abord, un petit nombre se visualise mieux.
+    fits.sort((a, b) => seen(a) - seen(b) || b.x.t - a.x.t);
+    const f = fits[0] || (weightEquivalent(kg) && { x: weightEquivalent(kg), n: 1 });
+    if (f) last.set(f.x.a, i);
+    out = f ? { text: f.n > 1 ? `de ${f.n} ${f.x.p}` : f.x.a.startsWith('un') ? `d'${f.x.a}` : `de ${f.x.a}`, d: f.x.d } : null;
+  });
+  return out;
 }
 
 export const fmtT = (kg) => String(round1(kg / 1000)).replace('.', ',');

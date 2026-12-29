@@ -1,7 +1,7 @@
 // Tests des calculs v2.3. Lancer : node --test tests/v23.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QUOTES, quoteOfDay, weekProgress, goalWeeks, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, weightEquivalent, groupsOf, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail, GROUPS, REST_TIPS, restTip } from '../js/v23.js';
+import { QUOTES, quoteOfDay, weekProgress, goalWeeks, suggestForMood, balancePct, nextBalanceTier, featured, sparkPoints, weightEquivalent, sessionEquivalent, groupsOf, muscleWeek, levelOf, achievements, achievementTotals, newlyUnlocked, prDetail, GROUPS, REST_TIPS, restTip } from '../js/v23.js';
 import { sessionStats, lastTime, previousSetsFor, bestOf, detectPR } from '../js/stats.js';
 
 const H = 3600e3;
@@ -303,4 +303,14 @@ test('muscles des exercices perso : remplis seulement si vides', () => {
   const out = planMuscles(ex);
   assert.deepEqual(out.map((e) => [e.id, e.muscles]), [['a', 'Épaules, Triceps'], ['c', 'Abdos']]);
   assert.equal(ex[0].muscles, '', 'entrée non modifiée');
+});
+
+test('équivalence de séance : change à chaque fois et reste à 10 % près', () => {
+  const vols = [11000, 11200, 10900, 11100, 11000];
+  const out = vols.map((_, i) => sessionEquivalent(vols.slice(0, i + 1)).text);
+  assert.equal(new Set(out).size, vols.length);
+  assert.equal(sessionEquivalent(vols.slice(0, 3)).text, out[2]); // récap stable
+  assert.match(sessionEquivalent([6000]).text, /^d'un /);
+  assert.equal(sessionEquivalent([100]), null);
+  assert.equal(sessionEquivalent([]), null);
 });

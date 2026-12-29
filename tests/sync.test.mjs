@@ -2,8 +2,8 @@
 // Lancer : node --test tests/sync.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRepo, utf8ToB64, b64ToUtf8, contentHash, client, SYNC_FILE } from '../js/sync.js';
-import { stripImages, exportableKv, validateBackup, BACKUP_NAME } from '../js/backup.js';
+import { parseRepo, utf8ToB64, b64ToUtf8, contentHash, client, SYNC_FILE, safeWrite, sessionCount, tokenDaysLeft } from '../js/sync.js';
+import { stripImages, exportableKv, validateBackup, BACKUP_NAME, packBackup, unpackBackup, readBackup } from '../js/backup.js';
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -111,4 +111,64 @@ test('la vraie sauvegarde nettoyée reste valide', async () => {
   if (!existsSync(f)) return; // dossier privé absent (autre ordinateur)
   const data = validateBackup(JSON.parse(readFileSync(f, 'utf8')));
   assert.ok(data.sessions.length > 0);
+});
+
+/* ---------- v2.6 : envoi protégé, sauvegarde compacte, jeton ---------- */
+const save = (n, extra = {}) => ({ app: 'AppMuscu', format: 1, exportedAt: `2026-12-0${n}`, exercises: [], workouts: [], sessions: Array.from({ length: n }, (_, i) => ({ id: `s${i}`, end: 1 })), kv: {}, ...extra });
+const cfg0 = { owner: 'jo', repo: 'data', token: 't' };
+const send = async (gh, cfg, data, opts = {}) => safeWrite(gh, { cfg, text: await packBackup(data), hash: contentHash(data), localN: sessionCount(data), ...opts });
+
+test('sauvegarde compacte : aller-retour exact, plus petite, ancien format et fichier acceptés', async () => {
+  const d = save(9, { kv: { note: 'séance é '.repeat(3000) } });
+  const text = await packBackup(d);
+  assert.ok(text.length < JSON.stringify(d).length / 5);
+  assert.deepEqual(await unpackBackup(JSON.parse(text)), d);
+  assert.deepEqual(await unpackBackup(d), d);
+  assert.deepEqual(await readBackup({ text: async () => text }), d);
+  await assert.rejects(unpackBackup({ ...JSON.parse(text), gz: 'AAAA' }), /abîmée/);
+});
+
+test('sha périmé + sauvegarde inconnue : envoi bloqué, rien n\'est écrasé (cas du 5 décembre)', async () => {
+  const { st, fetchFn } = fakeGitHub();
+  const gh = client(cfg0, fetchFn);
+  await send(gh, cfg0, save(9)); // autre téléphone
+  const before = st.file;
+  await assert.rejects(send(gh, { ...cfg0, sha: 'vieux', lastHash: 'x' }, save(3)), (e) => e.conflict?.remoteN === 9 && e.conflict.localN === 3);
+  assert.equal(st.file, before);
+});
+
+test('premier envoi sans sha connu : bloqué aussi', async () => {
+  const { fetchFn } = fakeGitHub();
+  const gh = client(cfg0, fetchFn);
+  await send(gh, cfg0, save(9));
+  await assert.rejects(send(gh, { ...cfg0, sha: null }, save(3)), (e) => !!e.conflict);
+});
+
+test('réponse perdue en quittant l\'appli : notre propre envoi est reconnu et remplacé', async () => {
+  const { st, fetchFn } = fakeGitHub();
+  const gh = client(cfg0, fetchFn);
+  const sha1 = await send(gh, cfg0, save(4));
+  await send(gh, { ...cfg0, sha: sha1 }, save(5)); // réponse jamais reçue : le sha reste sha1
+  const cfg = { ...cfg0, sha: sha1, lastHash: contentHash(save(4)), lastCount: 4, pending: [contentHash(save(5))] };
+  await send(gh, cfg, save(6));
+  assert.equal(sessionCount((await gh.read()).data), 6);
+  assert.equal(st.n, 3);
+});
+
+test('sha valide mais moins de séances qu\'au dernier envoi : bloqué, sauf suppression voulue ou choix explicite', async () => {
+  const { fetchFn } = fakeGitHub();
+  const gh = client(cfg0, fetchFn);
+  const sha = await send(gh, cfg0, save(9));
+  await assert.rejects(send(gh, { ...cfg0, sha, lastCount: 9 }, save(3)), (e) => !!e.conflict);
+  const sha2 = await send(gh, { ...cfg0, sha, lastCount: 0 }, save(8)); // séance supprimée dans l'appli
+  await send(gh, { ...cfg0, sha: 'vieux', lastCount: 9 }, save(3), { overwrite: true });
+  assert.notEqual(sha2, sha);
+  assert.equal(sessionCount((await gh.read()).data), 3);
+});
+
+test('expiration du jeton : jours restants, date par défaut, rien sans connexion', () => {
+  const now = new Date('2027-10-02T00:00:00').getTime();
+  assert.equal(tokenDaysLeft({ token: 't', tokenExp: '2027-10-12' }, now), 10);
+  assert.ok(tokenDaysLeft({ token: 't' }, now) <= 31);
+  assert.equal(tokenDaysLeft(null, now), null);
 });

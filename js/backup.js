@@ -58,6 +58,36 @@ export async function shareOrDownload(file) {
   return 'downloaded';
 }
 
+/* ---------- Sauvegarde compacte (GitHub) ----------
+   Le fichier reste un JSON, mais les données y sont compressées (gzip en base64) : environ 10 fois
+   plus petit, donc l'envoi au moment de quitter l'appli tient sous la limite de 64 Ko du navigateur. */
+
+/** Format de l'enveloppe : une version de l'appli antérieure à la 2.6 la refuse avec un message clair. */
+export const PACK_FORMAT = 2;
+
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+/** Texte à envoyer. Repli sur le JSON complet si le navigateur ne sait pas compresser. */
+export async function packBackup(data) {
+  const text = JSON.stringify(data);
+  if (typeof CompressionStream === 'undefined') return text;
+  const z = await pipe(new TextEncoder().encode(text), new CompressionStream('gzip'));
+  let bin = '';
+  for (let i = 0; i < z.length; i += 0x8000) bin += String.fromCharCode(...z.subarray(i, i + 0x8000));
+  return JSON.stringify({ app: data.app, format: PACK_FORMAT, exportedAt: data.exportedAt, sessions: data.sessions?.length || 0, gz: btoa(bin) });
+}
+
+/** Données complètes à partir d'un objet lu : enveloppe compacte ou ancienne sauvegarde en clair. */
+export async function unpackBackup(obj) {
+  if (typeof obj?.gz !== 'string') return obj;
+  if (obj.format > PACK_FORMAT) throw new Error('Sauvegarde créée par une version plus récente de l\'appli.');
+  if (typeof DecompressionStream === 'undefined') throw new Error('Ce navigateur ne sait pas lire la sauvegarde compressée.');
+  try {
+    const raw = await pipe(Uint8Array.from(atob(obj.gz), (c) => c.charCodeAt(0)), new DecompressionStream('gzip'));
+    return JSON.parse(new TextDecoder().decode(raw));
+  } catch { throw new Error('Sauvegarde compressée abîmée.'); }
+}
+
 /** Vérifie un objet de sauvegarde déjà lu (fichier ou GitHub). Lève une erreur claire s'il est invalide. */
 export function validateBackup(data) {
   if (data?.app !== 'AppMuscu') throw new Error('Ce fichier n\'est pas une sauvegarde AppMuscu.');
@@ -74,7 +104,7 @@ export function validateBackup(data) {
 export async function readBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { throw new Error('Fichier illisible : ce n\'est pas un JSON valide.'); }
-  return validateBackup(data);
+  return validateBackup(await unpackBackup(data));
 }
 
 /** Remplace toutes les données, en gardant les réglages locaux de ce téléphone (synchro). */

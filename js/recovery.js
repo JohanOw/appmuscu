@@ -1,7 +1,7 @@
 // v2.5 : programme de rééducation du biceps droit, respiration par type de mouvement, suivi douleur,
 // modification d'une séance passée. Fonctions pures (aucun accès à la base ni au DOM). Testées par tests/v25.test.mjs.
 // Le programme est celui de Johan et de son kiné : l'appli l'affiche, elle ne le prescrit pas.
-import { bestOf, detectPR, previousSetsFor } from './stats.js';
+import { setRecords } from './stats.js';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const normName = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -26,25 +26,40 @@ export function blockAt(t = Date.now()) {
   return b ? { ...b } : { ...BLOCKS[BLOCKS.length - 1], after: true };
 }
 
-/** Pourcentage retenu pour la cible : milieu de la fourchette du bloc. */
-export const blockPct = (b) => (b.pct[0] + b.pct[1]) / 2;
+/** Pourcentage par défaut depuis la v2.6 (demande de Johan le 29/12/2026), réglable en séance récup. */
+export const DEFAULT_PCT = 70;
+/** Pourcentage retenu pour la cible : réglage personnel (pct), sinon milieu de la fourchette du bloc. */
+export const blockPct = (b, pct) => (pct > 0 ? pct : (b.pct[0] + b.pct[1]) / 2);
+
+/** Charge droite au-dessus de la cible (tolérance : l'arrondi et le haut de la fourchette du bloc). */
+export function rightTooHeavy({ rightW, leftW, block, pair = false, pct }) {
+  const r = Number(rightW), l = Number(leftW);
+  if (!(r > 0) || !(l > 0) || !block) return false;
+  return r > Math.max(rightTarget({ leftW: l, block, pair, pct }), (l * Math.max(block.pct[1], pct || 0)) / 100) + 1e-9;
+}
+
+/** Nom d'une séance récup redevenue normale : sans « récup », ou « … unilatéral » si ce nom est déjà pris. */
+export function normalName(name, others = []) {
+  const base = String(name).replace(/\s*récup\s*$/i, '').trim() || String(name);
+  return others.some((o) => normName(o) === normName(base)) ? `${base} unilatéral` : base;
+}
 
 /**
  * Charge cible du bras droit : charge gauche × % du bloc, arrondie à 0,5 kg (1 kg aux haltères).
  * Renvoie 0 sans charge gauche connue.
  */
-export function rightTarget({ leftW, block, pair = false }) {
+export function rightTarget({ leftW, block, pair = false, pct }) {
   const w = Number(leftW);
   if (!(w > 0) || !block) return 0;
   const step = pair ? 1 : 0.5;
-  return Math.max(step, Math.round((w * blockPct(block)) / 100 / step) * step);
+  return Math.max(step, Math.round((w * blockPct(block, pct)) / 100 / step) * step);
 }
 
 /** Phrase affichée sur l'écran unilatéral d'une séance récup. */
-export function targetLine(block, w) {
-  const pct = blockPct(block);
+export function targetLine(block, w, own) {
+  const pct = blockPct(block, own);
   const head = `Droite aujourd'hui : ${block.sets} × ${block.reps}`;
-  const load = w > 0 ? ` à ${String(w).replace('.', ',')} kg (${String(pct).replace('.', ',')} % du gauche)` : ` à ${block.pct[0]}-${block.pct[1]} % du gauche`;
+  const load = w > 0 ? ` à ${String(w).replace('.', ',')} kg (${String(pct).replace('.', ',')} % du gauche${own ? ', réglé par toi' : ''})` : ` à ${own ? pct : `${block.pct[0]}-${block.pct[1]}`} % du gauche`;
   return `${head}${load} · RIR ${block.rir} · ${TEMPO}`;
 }
 
@@ -198,8 +213,7 @@ export function recomputePRs(sessions) {
       for (const st of it.sets) {
         const before = JSON.stringify(st.pr || []);
         if (st.done && !st.skip) {
-          const prev = bestOf(previousSetsFor(done, cur, it.exerciseId, st));
-          st.pr = st.warm ? [] : detectPR(prev, st);
+          st.pr = setRecords(done, cur, it.exerciseId, st);
         }
         if (JSON.stringify(st.pr || []) !== before) diff = true;
         cur.items[ii].sets.push(st);

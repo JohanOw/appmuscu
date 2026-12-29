@@ -725,3 +725,25 @@ button.v-link { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .ss-sl { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .set-wrap.drop .drop-hint { display: flex; align-items: center; gap: 8px; }
 .set-wrap.drop .warm-acts { display: flex; gap: 6px; }
+
+/* ---------- v2.6 ---------- */
+.warn-txt { border: 1px solid #ffd166; border-radius: 14px; padding: 10px 14px; color: #ffd166; margin: 0 0 12px; }
+.sync-exp { width: 160px; }
+.btn.icon.sm { min-height: 44px; min-width: 44px; }
+.btn.sm, .seg-btn { min-height: 44px; }
+.btn.pen { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+.v-seg-b { height: 44px; }
+.pct-row { align-items: center; margin: 8px 0; }
+.pct-row .stepper span { min-width: 48px; }
+.sug-basis { margin: 4px 0 8px; }
+.plateau p { margin: 0 0 8px; }
+.sec-hint { margin: -4px 0 8px; }
+.recap-link { display: inline-block; padding: 12px 16px; }
+.month .stats { margin-top: 10px; }
+/* Éditeur de séance : nom sur sa ligne, réglages dessous (boutons de 44 px) */
+.we-row { flex-wrap: wrap; }
+.we-row > .grow { flex: 1 1 calc(100% - 70px); }
+.we-row .col { flex-direction: row; margin-left: auto; }
+.month .stats { grid-template-columns: repeat(3, 1fr); }
+.month .stats span { display: block; }
+.mpop-box.rec h2 { font-size: 20px; white-space: nowrap; }

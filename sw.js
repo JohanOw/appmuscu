@@ -1,6 +1,6 @@
 // Service worker : met l'appli en cache pour qu'elle marche sans réseau.
 // IMPORTANT : incrémenter VERSION à chaque mise en ligne, sinon l'iPhone garde l'ancienne version.
-const VERSION = 'appmuscu-v2.5.3';
+const VERSION = 'appmuscu-v2.6.0';
 const FILES = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const FILES = [
   './js/defaults.js',
   './js/stats.js',
   './js/recovery.js',
+  './js/v26.js',
   './js/cues.js',
   './js/mascot.js',
   './js/sprites.js',

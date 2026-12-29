@@ -166,6 +166,16 @@ export function previousSetsFor(sessions, current, exerciseId, exceptSet, side =
   return sets;
 }
 
+/**
+ * Records battus par une série de la séance `current`. Aucun record pour l'échauffement, pour la toute première
+ * séance d'un exercice (de ce côté), ni pour le côté droit d'une séance récup (charge volontairement limitée).
+ */
+export function setRecords(sessions, current, exerciseId, set) {
+  if (set.warm || (current?.recovery && set.side === 'R')) return [];
+  if (!previousSetsFor(sessions, { id: current?.id, items: [] }, exerciseId, set).length) return [];
+  return detectPR(bestOf(previousSetsFor(sessions, current, exerciseId, set)), set);
+}
+
 /** Dernière séance terminée contenant cet exercice : { date, sets, top }. */
 export function lastTime(sessions, exerciseId, exceptSessionId, side) {
   const sorted = sessions.filter((s) => s.end && s.id !== exceptSessionId).sort((a, b) => b.start - a.start);
@@ -178,6 +188,24 @@ export function lastTime(sessions, exerciseId, exceptSessionId, side) {
     }
   }
   return null;
+}
+
+/**
+ * Séance de référence pour la suggestion : la meilleure série de tête (1RM estimé, ou reps au poids du corps)
+ * parmi les n dernières séances de l'exercice, sur 6 semaines au plus (après une longue coupure ou une blessure,
+ * une vieille charge ne doit pas revenir). À égalité, la plus récente. Même forme que lastTime().
+ */
+export function recentBest(sessions, exerciseId, exceptSessionId, side, n = 4, now = Date.now()) {
+  const from = now - 42 * 86400000;
+  const score = (t) => (t.w > 0 ? 1000 + epley(t.w, t.r) : t.r);
+  let best = null, seen = 0;
+  for (const s of sessions.filter((x) => x.end && x.id !== exceptSessionId && x.start >= from).sort((a, b) => b.start - a.start)) {
+    const lt = lastTime([s], exerciseId, null, side);
+    if (!lt) continue;
+    if (!best || score(lt.top) > score(best.top) + 1e-9) best = lt;
+    if (++seen >= n) break;
+  }
+  return best;
 }
 
 /** Points pour les courbes : une entrée par séance terminée. */
@@ -215,7 +243,8 @@ export function formatDuration(ms) {
   return h ? `${h} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
 }
 
-export const fmtKg = (n) => String(round1(n)).replace('.', ',');
+export const round2 = (n) => Math.round(n * 100) / 100;
+export const fmtKg = (n) => String(round2(n)).replace('.', ',');
 
 /**
  * Suggestion pour aujourd'hui, à partir de lastTime() et du nombre de séries prévues.
@@ -230,7 +259,7 @@ export function suggestNext(last, plannedSets, step = 2.5) {
   const complete = sets.length >= plannedSets && sets.every((s) => s.w >= top.w);
   const minR = Math.min(...sets.filter((s) => s.w >= top.w).map((s) => s.r));
   if (top.w === 0) return complete ? { w: 0, r: minR + 1, up: true } : { w: 0, r: top.r, up: false };
-  return complete ? { w: round1(top.w + step), r: minR, up: true } : { w: top.w, r: top.r, up: false };
+  return complete ? { w: round2(top.w + step), r: minR, up: true } : { w: top.w, r: top.r, up: false };
 }
 
 /** Jours entraînés (clé AAAA-MM-JJ en heure locale) à partir des séances terminées. */
